@@ -407,10 +407,18 @@ da lista fechada e só lê estados (`GET /api/states`). Ele nunca chama eventos,
    - o Home Assistant entendeu e falhou (outro erro, como `failed_to_handle`): o add-on fala a frase dele, e o centro **não** é
      chamado (uma segunda tentativa poderia agir duas vezes);
    - sem resposta (fora do ar, erro HTTP, mais de 5 segundos): o pedido vai ao centro.
-2. **O assistente local é pulado** quando a frase pode abrir ou destrancar algo: palavras como abrir, subir, levantar, destrancar,
-   desarmar, portão, garagem, porta, janela, fechadura, alarme (em português, inglês e espanhol), ou o nome, um apelido ou o id de um
-   aparelho exposto que pede confirmação para abrir. Também é pulado quando há uma pergunta de confirmação esperando nesta conversa.
-   Motivo: o assistente local do Home Assistant não pergunta nada antes de abrir. Sem isso, "abre o portão" abriria na hora.
+2. **O assistente local é pulado** (o pedido vai direto ao centro) quando há uma pergunta de confirmação esperando nesta conversa.
+   Numa casa que expõe à voz **pelo menos um aparelho que pede confirmação para abrir** (ou quando o add-on não consegue ler o que está
+   exposto), ele também é pulado quando a frase tem:
+   - um verbo de abrir, subir, destrancar ou desarmar (abre, sobe, levanta, ergue, destranca, desarma; sube, alza; open, raise, lift,
+     up, unlock, disarm);
+   - uma palavra como portão, garagem, porta, janela, fechadura ou alarme;
+   - "tudo", "todas", "all" ou "everything" junto com um verbo de cover ("fecha tudo", "liga todas");
+   - o nome, um apelido ou o id de um aparelho que pede confirmação.
+
+   Numa casa que só expõe cortinas e persianas, o assistente local recebe esses pedidos ("sobe a persiana" continua rápido). Motivo:
+   o assistente local do Home Assistant não pergunta nada antes de abrir. Sem isso, "abre o portão" ou "levanta a porta da garagem"
+   abririam na hora.
 3. **Depois, o centro.** O add-on manda ao centro: as palavras, o idioma, o número da conversa do Home Assistant, a área do aparelho
    que ouviu, o nome de quem falou (quando o Home Assistant sabe), o fuso da casa, a cidade (`voice_city`) e os aparelhos expostos à
    voz (nome, área, estado e poucos atributos, como `device_class`, brilho e temperatura; no máximo 400). Texto com mais de 500
@@ -624,7 +632,9 @@ blind, awning or shutter (by its `device_class`; a cover without one counts), un
 gate, garage, lock or alarm need a spoken yes in the next request of the same conversation within 30 s; closing, stopping and locking
 do not. The add-on checks all of this again on its own before calling Home Assistant (the closed list, the devices of this request and
 still exposed, read fresh from Home Assistant's expose list, the data fields, and its own memory of the question), refuses anything
-else, and keeps the local assistant away from words that could open or unlock (it has no confirmation step). It sends the words, the
+else, and, in a home that exposes a device needing a yes (or whose exposure cannot be read), keeps the local assistant away from
+open, raise, unlock and disarm verbs (sobe, levanta, alza, lift, up...), words such as gate or garage, "all" with a cover verb and the
+names of those devices (it has no confirmation step). It sends the words, the
 language, the conversation id, the area of the device that heard, the speaker's name, the time zone, the city (`voice_city`) and the
 exposed devices (name, area, state, a few attributes; at most 400). When the center asks to keep listening, the speech is made to end
 with "?" (that is what makes Home Assistant listen again). The classifier, the chat answerer and the old agent are not used; a failure is

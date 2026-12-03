@@ -12,8 +12,10 @@
   configuração aprovada.
 - O caminho de um pedido com `voice_brain` ligada: primeiro o **assistente local** do Home Assistant (até 5 s; a resposta dele é
   falada quando ele agiu, respondeu ou entendeu e falhou; o pedido segue só quando ele não entendeu, não achou o aparelho ou não
-  respondeu); depois o **centro** (`voice-turn`, contrato 3). O assistente local é pulado quando a frase pode abrir ou destrancar algo
-  (palavras ou o nome de um aparelho que pede confirmação), porque ele abre sem perguntar. O classificador, a conversa geral e o
+  respondeu); depois o **centro** (`voice-turn`, contrato 3). Numa casa que expõe um aparelho que pede confirmação para abrir, o
+  assistente local é pulado quando a frase tem um verbo de abrir, subir, destrancar ou desarmar (abre, sobe, levanta, ergue, sube,
+  alza, open, raise, lift, up...), uma palavra como portão ou garagem, "tudo"/"todas"/"all" com um verbo de cover, ou o nome de um
+  desses aparelhos, porque ele abre sem perguntar. Numa casa só com cortinas e persianas, ele recebe esses pedidos. O classificador, a conversa geral e o
   assistente antigo não são usados nesse modo, e não há assistente de reserva: uma falha vira uma frase curta na hora.
 - **O add-on confere tudo de novo, sozinho,** antes de chamar o Home Assistant: a lista fechada (a mesma do centro), os aparelhos
   mandados neste pedido e **ainda expostos** à voz (lidos de novo no Home Assistant antes de cada grupo de ações), os campos e os

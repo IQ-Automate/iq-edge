@@ -24,11 +24,12 @@ The path of one request (handle):
      brain tries); `error` with any other code (`failed_to_handle`, `unknown`...) = it understood and tried, so its sentence is spoken and
      the center is NOT asked (a second try could act twice); no answer at all (offline, an HTTP error, slower than LOCAL_TIMEOUT, a
      malformed answer) = the center's brain tries.
-     The local assistant is SKIPPED (the request goes straight to the center, which asks for the spoken yes) when the words could open or
-     unlock something (AT_RISK_WORDS: open, raise, unlock, disarm... and gate, garage, door, window, lock, alarm... in Portuguese, English
-     and Spanish), when they name an exposed device that would need a confirmation to open (its name, an alias or its id), or when a
-     confirmation is pending in this conversation. Home Assistant's own assistant has no confirmation step: without this, "open the gate"
-     would open it at once.
+     The local assistant is SKIPPED (the request goes straight to the center, which asks for the spoken yes) when a confirmation is
+     pending in this conversation, or, in a home that exposes at least one device that needs a confirmation to open (or whose exposure
+     cannot be read), when the words have an open, raise, unlock or disarm verb (OPEN_VERBS, RAISE_VERBS, UNLOCK_VERBS, DISARM_VERBS),
+     a word such as gate, garage, door, window, lock or alarm (AT_RISK_NOUNS), an "all" word with any cover verb (ALL_WORDS,
+     OTHER_COVER_VERBS), or the name, an alias or the id of such a device (needs_center). Home Assistant's own assistant has no
+     confirmation step: without this, "open the gate" or "raise the garage door" would open it at once.
   b. Otherwise a turn with the center (Center.voice_turn, contract 3): the words, the language, Home Assistant's conversation id, the area
      of the device that heard the request, the speaker's name (both from the integration's request), the home's time zone, the city
      (option voice_city) and the entities exposed to the `conversation` assistant (the integration's own list, which Home Assistant builds
@@ -106,11 +107,29 @@ SENSITIVE_NAMES = re.compile(
     r'\b(?:portao|portoes|porton\w*|gates?|garag\w*|cochera\w*|destranc\w*|destrav\w*|desbloq\w*|unlock\w*|fechadura\w*|cerradura\w*|'
     r'deadbolt\w*|door\s?lock\w*|alarm\w*|desarm\w*|disarm\w*|interfone\w*|intercom\w*|buzzer\w*|'
     r'abr\w*\s+(?:a\s+|o\s+|la\s+|el\s+)?(?:porta|puerta)|open\w*\s+(?:the\s+)?(?:front\s+|back\s+|main\s+|side\s+)?doors?)\b')
-# Words that keep a request away from Home Assistant's own assistant (step a): it would open or unlock with no question.
-AT_RISK_WORDS = re.compile(
-    r'\b(?:abr\w*|open\w*|destranc\w*|destrav\w*|desbloq\w*|unlock\w*|desarm\w*|disarm\w*|levant\w*|ergu\w*|sob[eir]\w*|sub[eia]\w*|'
-    r'raise\w*|lift\w*|portao|portoes|porton\w*|gates?|garag\w*|cochera\w*|portas?|puertas?|doors?|janelas?|ventanas?|windows?|'
-    r'fechadura\w*|cerradura\w*|locks?|deadbolt\w*|tranc\w*|trinco\w*|alarm\w*|interfone\w*|intercom\w*|buzzer\w*)\b')
+# Words that keep a request away from Home Assistant's own assistant (step a), which would open or unlock with no question. Each item is
+# one whole word (a regular expression) of the text in lower case without accents; tests/test_brain.py pins these lists.
+OPEN_VERBS = (r'abr\w*', r'open\w*')  # abre, abrir, abra, ábrela; open, opens
+RAISE_VERBS = (r'sobe', r'sobem', r'subir', r'suba', r'subam', r'sube', r'suben', r'levant\w*', r'ergu\w*', r'alz\w*', r'raise\w*', r'lift\w*',
+               r'up')  # opening a cover without the word "open": sobe, levanta, ergue; sube, alza; raise, lift, up
+UNLOCK_VERBS = (r'destranc\w*', r'destrav\w*', r'desbloq\w*', r'unlock\w*')
+DISARM_VERBS = (r'desarm\w*', r'disarm\w*')
+OTHER_COVER_VERBS = (r'fech\w*', r'close\w*', r'shut\w*', r'desc[eia]\w*', r'baix\w*', r'abaix\w*', r'lower\w*', r'down', r'cierr\w*',
+                     r'baj\w*', r'lig\w*', r'enciend\w*', r'turn\s+on', r'par[ae]\w*', r'stop\w*')  # with ALL_WORDS: "fecha tudo", "liga tudo"
+ALL_WORDS = (r'tud[oa]', r'tod[oa]s?', r'all', r'everything', r'every')
+AT_RISK_NOUNS = (r'portao', r'portoes', r'porton\w*', r'gates?', r'garag\w*', r'cochera\w*', r'portas?', r'puertas?', r'doors?', r'janelas?',
+                 r'ventanas?', r'windows?', r'fechadura\w*', r'cerradura\w*', r'locks?', r'deadbolt\w*', r'tranc\w*', r'trinco\w*', r'alarm\w*',
+                 r'interfone\w*', r'intercom\w*', r'buzzer\w*')
+
+
+def _words(*groups):
+    return re.compile(r'\b(?:' + '|'.join(item for group in groups for item in group) + r')\b')
+
+
+ACT_WORDS = _words(OPEN_VERBS, RAISE_VERBS, UNLOCK_VERBS, DISARM_VERBS)  # any of these, in a home with something that needs a yes
+COVER_WORDS = _words(OPEN_VERBS, RAISE_VERBS, OTHER_COVER_VERBS)
+ALL_WORD = _words(ALL_WORDS)
+NOUN_WORDS = _words(AT_RISK_NOUNS)
 # The attributes the contract takes for an entity (and the only ones a get_state result carries back).
 ATTRS = ('brightness', 'color_temp_kelvin', 'temperature', 'current_temperature', 'target_temp_low', 'target_temp_high', 'hvac_modes',
          'hvac_action', 'fan_mode', 'unit_of_measurement', 'temperature_unit', 'device_class', 'volume_level', 'is_volume_muted', 'source',
@@ -231,15 +250,19 @@ def _at_risk(entity):
     return domain in NAMED_DOMAINS and bool(SENSITIVE_NAMES.search(_label(entity)))
 
 
-def needs_center(text, entities):
-    """True when Home Assistant's own assistant must not get this request (step a): the words could open or unlock something, or they
-    name an exposed device that needs a confirmation to open."""
+def needs_center(text, entities, known=True):
+    """True when Home Assistant's own assistant must not get this request (step a). Only a home that exposes at least one device that
+    needs a confirmation to open (_at_risk) is at stake; `known` False (the exposure or the states could not be read) counts as such a
+    home. There, the request goes to the center when it has an open, raise, unlock or disarm verb (ACT_WORDS), a word such as gate,
+    garage, door, window, lock or alarm (AT_RISK_NOUNS), an "all" word with any cover verb ("fecha tudo", "liga tudo"), or the name, an
+    alias or the id of such a device. A home with none of them: the local assistant may take everything."""
     folded = fold(text)
-    if AT_RISK_WORDS.search(folded):
+    risky = [entity for entity in entities.values() if _at_risk(entity)]
+    if known and not risky:
+        return False
+    if ACT_WORDS.search(folded) or NOUN_WORDS.search(folded) or (ALL_WORD.search(folded) and COVER_WORDS.search(folded)):
         return True
-    for entity in entities.values():
-        if not _at_risk(entity):
-            continue
+    for entity in risky:
         names = [entity.get('name'), entity['id'].split('.', 1)[1].replace('_', ' ')] + list(entity.get('aliases') or ())
         for name in names:
             name = fold(name)
@@ -424,15 +447,22 @@ class Brain:
         registries); without that list in the request, Home Assistant's expose list (no areas then). State and the contract's
         attributes come from /api/states; an entity Home Assistant no longer has is left out. At most MAX_ENTITIES, devices of the closed
         list first."""
+        return self._records(self._listed(request) or [], states)
+
+    def _listed(self, request):
+        """The exposed entities as listed items: the integration's list, else Home Assistant's expose list; None = neither could be read."""
         listed = request.get('exposed_entities')
         if isinstance(listed, str):
             try:
                 listed = json.loads(listed)
             except ValueError:
                 listed = None
-        if not isinstance(listed, list):
-            exposed = self.exposed_now() or set()
-            listed = [{'entity_id': ident} for ident in sorted(exposed)]
+        if isinstance(listed, list):
+            return listed
+        exposed = self.exposed_now()
+        return None if exposed is None else [{'entity_id': ident} for ident in sorted(exposed)]
+
+    def _records(self, listed, states):
         records = {}
         for item in listed:
             ident = item.get('entity_id') if isinstance(item, dict) else None
@@ -506,11 +536,13 @@ class Brain:
         request = request if isinstance(request, dict) else {}
         conversation = self._conversation(conversation_id)
         states = self._states()
-        entities = self.entities(request, states)
+        listed = self._listed(request)
+        entities = self._records(listed or [], states)
+        known = bool(states) and listed is not None  # unknown exposure: treated as a home with a device that needs a yes
         with self.lock:
             held = self.pending
         waiting = bool(held and held['conversation'] == conversation and self.clock() < held['expires'])
-        if not waiting and not needs_center(text, entities):
+        if not waiting and not needs_center(text, entities, known):
             local = self._local(text, language, conversation_id)
             if local:
                 with self.lock:

@@ -228,6 +228,32 @@ class LocalFirstTests(BrainCase):
         self.local('Luz acesa.')
         self.assertEqual(self.say('acende a luz da sala'), 'Luz acesa.')  # an ordinary request still goes local first
 
+    def test_raise_and_all_words_go_to_the_center_in_a_home_with_a_garage_door(self):
+        """Leader's review: opening a cover without the word "open" (sobe, levanta, alza, lift, up...) and "all" with a cover verb."""
+        texts = ('sobe tudo', 'levanta a porta da garagem', 'ergue a cortina', 'alza la persiana', 'lift the shade', 'blinds up',
+                 'fecha tudo', 'liga todas', 'close everything', 'desce todas as cortinas')
+        for text in texts:
+            self.center.turn_answers.append(done('ok'))
+            self.say(text)
+        self.assertEqual((self.ha.conversations, len(self.starts())), ([], len(texts)))
+        self.local('Luz apagada.')
+        self.assertEqual(self.say('apaga a luz da sala'), 'Luz apagada.')  # no verb that opens: still local first
+
+    def test_a_home_with_only_shades_lets_the_local_assistant_raise_them(self):
+        only = ['cover.cortina', 'light.sala']
+        self.local('Feito.')
+        for text in ('sobe a persiana', 'abre a cortina', 'fecha tudo', 'levanta tudo'):
+            self.assertEqual(self.say(text, exposed=exposed_entities(only)), 'Feito.', text)
+        self.assertEqual((len(self.ha.conversations), self.center.turned), (4, []))
+
+    def test_an_exposure_that_cannot_be_read_counts_as_a_home_at_risk(self):
+        self.ha.states = []  # /api/states answers nothing usable: no device classes to look at
+        self.local('Feito.')
+        self.center.turn_answers.append(done('ok'))
+        self.assertEqual(self.say('sobe a persiana', exposed=exposed_entities(['cover.cortina'])), 'ok')
+        self.assertEqual(self.say('acende a luz'), 'Feito.')  # nothing that could open: local
+        self.assertEqual(len(self.ha.conversations), 1)
+
     def test_a_long_text_after_the_local_assistant_is_a_sentence(self):
         self.assertEqual(self.say('a' * 501), 'Desculpe, o pedido ficou longo demais. Pode dizer de forma mais curta?')
         self.assertEqual(self.center.turned, [])
@@ -520,6 +546,29 @@ class PromiseTests(unittest.TestCase):
         for name in ('Portão Social', 'Garage door', 'Fechadura', 'Interfone', 'Abrir a porta', 'Open the front door', 'Alarme'):
             self.assertTrue(brain.is_sensitive('switch', 'turn_on', {'id': 'switch.rele_1', 'name': name}, {}), name)
         self.assertFalse(brain.is_sensitive('switch', 'turn_on', {'id': 'switch.cafeteira', 'name': 'Cafeteira'}, {}))
+
+    def test_the_words_that_keep_a_request_from_the_local_assistant_are_pinned(self):
+        self.assertEqual(brain.OPEN_VERBS, (r'abr\w*', r'open\w*'))
+        self.assertEqual(brain.RAISE_VERBS, (r'sobe', r'sobem', r'subir', r'suba', r'subam', r'sube', r'suben', r'levant\w*', r'ergu\w*',
+                                             r'alz\w*', r'raise\w*', r'lift\w*', r'up'))
+        self.assertEqual(brain.UNLOCK_VERBS, (r'destranc\w*', r'destrav\w*', r'desbloq\w*', r'unlock\w*'))
+        self.assertEqual(brain.DISARM_VERBS, (r'desarm\w*', r'disarm\w*'))
+        self.assertEqual(brain.OTHER_COVER_VERBS, (r'fech\w*', r'close\w*', r'shut\w*', r'desc[eia]\w*', r'baix\w*', r'abaix\w*', r'lower\w*',
+                                                   r'down', r'cierr\w*', r'baj\w*', r'lig\w*', r'enciend\w*', r'turn\s+on', r'par[ae]\w*',
+                                                   r'stop\w*'))
+        self.assertEqual(brain.ALL_WORDS, (r'tud[oa]', r'tod[oa]s?', r'all', r'everything', r'every'))
+        self.assertEqual(brain.AT_RISK_NOUNS, (r'portao', r'portoes', r'porton\w*', r'gates?', r'garag\w*', r'cochera\w*', r'portas?',
+                                               r'puertas?', r'doors?', r'janelas?', r'ventanas?', r'windows?', r'fechadura\w*', r'cerradura\w*',
+                                               r'locks?', r'deadbolt\w*', r'tranc\w*', r'trinco\w*', r'alarm\w*', r'interfone\w*',
+                                               r'intercom\w*', r'buzzer\w*'))
+        garage = {'cover.garagem': {'id': 'cover.garagem', 'name': 'Porta da Garagem', 'attrs': {'device_class': 'garage'}}}
+        shade = {'cover.cortina': {'id': 'cover.cortina', 'name': 'Cortina', 'attrs': {'device_class': 'shade'}}}
+        for text in ('Sobe tudo', 'levanta a porta da garagem', 'Ábrela', 'sube la persiana', 'raise it', 'destrava', 'disarm', 'fecha tudo'):
+            self.assertTrue(brain.needs_center(text, garage), text)
+            self.assertFalse(brain.needs_center(text, shade), text)  # a home with nothing that needs a yes: the local assistant may
+            self.assertTrue(brain.needs_center(text, shade, known=False), text)  # exposure unknown: as if there were
+        for text in ('apaga a luz', 'sobre o que falamos', 'subwoofer mais alto', 'qual a temperatura'):
+            self.assertFalse(brain.needs_center(text, garage), text)
 
     def test_the_jobs_channel_still_cannot_act(self):
         for path in ('/api/services/light/turn_on', '/api/services/cover/open_cover', '/api/services/lock/unlock'):
