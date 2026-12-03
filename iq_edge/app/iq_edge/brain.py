@@ -637,7 +637,7 @@ class Brain:
         if not settings.voice_brain_on():
             return 'off'  # with the option off the add-on executes nothing, whatever the center says
         tool = call.get('tool')
-        if tool not in CALL_KEYS or set(call) - CALL_KEYS[tool] or call.get('confirmed', False) not in (True, False):
+        if tool not in CALL_KEYS or set(call) - CALL_KEYS[tool] or not isinstance(call.get('confirmed', False), bool):
             return 'bad_call'
         if tool == 'get_state':
             ids = call.get('entity_ids')

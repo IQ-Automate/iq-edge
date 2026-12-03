@@ -364,10 +364,11 @@ class SensitiveTests(BrainCase):
         for call in (act('cover.open_cover', 'cover.garagem'), act('cover.open_cover', 'cover.janela'),  # garage, and no class at all
                      act('cover.set_cover_position', 'cover.entrada', position=30), act('lock.unlock', 'lock.social'),
                      act('switch.turn_on', 'switch.portao_social'),  # a relay whose id speaks of a gate
-                     dict(act('cover.open_cover', 'cover.garagem'), confirmed=True)):  # marked, but nothing was asked here
+                     dict(act('cover.open_cover', 'cover.garagem'), confirmed=True),  # marked, but nothing was asked here
+                     dict(act('cover.open_cover', 'cover.garagem'), confirmed=1)):  # only the JSON true counts
             result, ran = self.run_one(call)
             self.assertEqual((result, ran), ({'id': 'c1', 'ok': False, 'error': 'refused'}, []), call)
-        self.assertEqual(self.router.brain.stats()['refusals'], {'not_confirmed': 6})
+        self.assertEqual(self.router.brain.stats()['refusals'], {'not_confirmed': 6, 'bad_call': 1})
 
     def test_allowed_without_a_confirmation(self):
         for call, path in ((act('cover.open_cover', 'cover.cortina'), 'cover/open_cover'),  # a shade opens without a question
