@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.3.0
+
+- **A promessa mudou, só com a opção nova `voice_brain` ligada.** Com `voice_brain` em `on` **e** com a chave da casa ligada no centro
+  (ela vem desligada), um pedido falado nesta casa pode fazer o assistente do centro **agir na casa**, só pela **lista fechada** de
+  ações (luzes, relés, ventiladores, ar, som, controles, covers, fechaduras, cenas e scripts, com campos e limites fixos; nunca alarme,
+  configuração, evento ou modelo de texto) e com uma **confirmação falada** para abrir portão, garagem, porta ou janela (todo cover que
+  não é cortina ou persiana pela `device_class`, e o cover sem classe), destrancar e ligar um relé, cena ou script com nome de portão,
+  garagem, fechadura ou alarme. Fechar, parar e trancar não pedem confirmação. **Com a opção desligada, nada mudou**: o add-on é o da
+  0.2.7 e não executa nada para o centro. O canal de tarefas da plataforma **ainda não pode agir**: ele só lê a casa e grava
+  configuração aprovada.
+- O caminho de um pedido com `voice_brain` ligada: primeiro o **assistente local** do Home Assistant (até 5 s; a resposta dele é
+  falada quando ele agiu, respondeu ou entendeu e falhou; o pedido segue só quando ele não entendeu, não achou o aparelho ou não
+  respondeu); depois o **centro** (`voice-turn`, contrato 3). Numa casa que expõe um aparelho que pede confirmação para abrir, o
+  assistente local é pulado quando a frase tem um verbo de abrir, subir, destrancar ou desarmar (abre, sobe, levanta, ergue, sube,
+  alza, open, raise, lift, up...), uma palavra como portão ou garagem, "tudo"/"todas"/"all" com um verbo de cover, ou o nome de um
+  desses aparelhos, porque ele abre sem perguntar. Numa casa só com cortinas e persianas, ele recebe esses pedidos. O classificador, a conversa geral e o
+  assistente antigo não são usados nesse modo, e não há assistente de reserva: uma falha vira uma frase curta na hora.
+- **O add-on confere tudo de novo, sozinho,** antes de chamar o Home Assistant: a lista fechada (a mesma do centro), os aparelhos
+  mandados neste pedido e **ainda expostos** à voz (lidos de novo no Home Assistant antes de cada grupo de ações), os campos e os
+  limites, e a confirmação (ele mesmo lembra da pergunta por 30 s e libera a ação perguntada uma vez só). O resto volta ao centro como
+  recusado e nada é chamado.
+- Vão ao centro: as palavras, o idioma, o número da conversa, a área do aparelho que ouviu, o nome de quem falou, o fuso, a cidade
+  (opção nova `voice_city`) e os aparelhos expostos à voz (nome, área, estado e poucos atributos; no máximo 400).
+- A pergunta de confirmação (e toda resposta que pede para continuar) termina com "?", para o Home Assistant ouvir de novo sem a
+  palavra de ativação. Sem isso, o "sim" com a palavra de ativação em até 30 s também vale.
+- `voice_brain` sozinha liga o roteador (porta 8098), sem `voice_agent`. A aba **Assistente** ganha o bloco **Voz pelo centro**
+  (respondidos pelo assistente local, pedidos ao centro, ações feitas, ações recusadas, sem resposta, tempo médio, último resultado).
+  O registro guarda só números e códigos, nunca palavras, nomes ou estados.
+
 ## 0.2.7
 
 - **Conversa e perguntas gerais** (o que a plataforma classifica como conversa, e que não é sensível) agora têm um destino próprio, em

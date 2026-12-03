@@ -1,5 +1,5 @@
 name: IQ Edge
-version: "0.2.7"
+version: "0.3.0"
 slug: iq_edge
 description: Conecta esta casa à plataforma IQ Autom8 (pareamento por código), traz o Bom dia editável na aba IQ e um roteador da voz do assistente.
 url: https://github.com/IQ-Automate/iq-edge
@@ -19,6 +19,8 @@ homeassistant_api: true
 # can play it again without asking the voice engine for it.
 map:
   - media:rw
+# 0.3.0: voice_brain (optional, off when empty): `on` = Home Assistant's local assistant first, then the IQ center's brain, which may make
+# the home act only through the closed list and with a spoken confirmation (contract v3); voice_city = the city sent with each request.
 # 0.2.7: voice_chat_agent (optional) is a second conversation.* entity that gets only the chat and general questions, instead of the IQ
 # center's Claude (the default, decided by the center: no option for it here).
 # 0.2.5: the voice router listens here for Home Assistant Core, on the internal network (http://<hostname>:8098); null = not published on the host.
@@ -53,3 +55,5 @@ schema:
   voice_agent_url: url?
   voice_agent_user: str(0,200)?
   voice_agent_password: password?
+  voice_brain: list(off|on)?
+  voice_city: str(0,80)?

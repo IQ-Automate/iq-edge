@@ -539,6 +539,22 @@ def make_handler(app):
                     f'<dt>{self.t("Conversa geral", "General conversation")}</dt><dd>{_e(chat)}</dd></dl></section>'
                     f'<section><h2>{self.t("Desde que o add-on iniciou", "Since the add-on started")}</h2><dl>{rows}</dl>'
                     f'<p class="muted">{self.t("O texto dos pedidos nunca é guardado.", "The text of the requests is never kept.")}</p></section>')
+            brain = getattr(app.voice, 'brain', None)
+            if settings.voice_brain_on() and brain is not None:  # 0.3.0 (lote V1b): only with voice_brain on; the page is otherwise as before
+                numbers = brain.stats()
+                average = numbers['avg_ms']
+                lines = ''.join(f'<dt>{label}</dt><dd>{_e(value)}</dd>' for label, value in (
+                    (self.t('Respondidos pelo assistente local', 'Answered by the local assistant'), numbers['local']),
+                    (self.t('Pedidos ao centro', 'Requests to the center'), numbers['turns']),
+                    (self.t('Ações feitas na casa', 'Actions done in the home'), numbers['executed']),
+                    (self.t('Ações recusadas pelo add-on', 'Actions refused by the add-on'), numbers['refused']),
+                    (self.t('Sem resposta do centro', 'No answer from the center'), numbers['failed']),
+                    (self.t('Tempo médio de um pedido ao centro', 'Average time of a request to the center'),
+                     f'{average} ms' if average is not None else '—'),
+                    (self.t('Último resultado', 'Last outcome'), numbers['last'] or '—')))
+                body += (f'<section><h2>{self.t("Voz pelo centro (voice_brain ligada)", "Voice by the center (voice_brain on)")}</h2>'
+                         f'<p class="muted">{self.t("O assistente do centro pode agir nesta casa só pela lista fechada e com a confirmação falada para abrir portão, garagem, porta ou janela e destrancar.", "The center assistant can act in this home only through the closed list, with a spoken confirmation to open a gate, garage, door or window and to unlock.")}</p>'
+                         f'<dl>{lines}</dl></section>')
             return self.page(self.t('Assistente', 'Assistant'), 'assistente', body)
 
     return Handler

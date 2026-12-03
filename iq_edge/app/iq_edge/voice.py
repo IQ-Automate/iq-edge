@@ -52,6 +52,7 @@ from datetime import datetime, timezone
 import requests
 
 from . import relay, settings
+from .brain import Brain
 from .center import NoChat, NoRoute
 
 MAX_ROUTE_TEXT = 500  # the center takes 1 to 500 characters: a longer request is not even sent
@@ -134,6 +135,8 @@ class Router:
                                      'observed_local', 'observed_agent', 'chat_center', 'chat_home', 'chat_fallback', 'observed_chat'), 0)
         self.problem = ''  # the last problem as a short code (never a word of a request)
         self.chat_reason = ''  # why the last conversation was not answered: 'center:<code>' or 'home:<code>'
+        # 0.3.0 (lote V1b): the path of the option voice_brain (brain.py); idle while the option is off
+        self.brain = Brain(center, self.call_ha, clock, self.memory)
 
     # ---- the tab's numbers ----
 
@@ -335,7 +338,11 @@ class Router:
     def handle(self, text, language='', conversation_id='', caller='', raw=None):
         """What goes back to Home Assistant for one request: the text to speak (a str) or, from an agent by address, its own answer
         (a Forwarded). `caller` is the entity that sent it (the integration's own agent id), only to catch a router pointed at itself;
-        `raw` is the request exactly as it arrived (bytes), which an agent by address gets untouched."""
+        `raw` is the request exactly as it arrived (bytes), which an agent by address gets untouched.
+        0.3.0: with the option voice_brain `on`, the request goes to the brain's path instead (Home Assistant's own assistant, then the
+        center's brain, contract v3; brain.py): no classifier, no general chat, no old agent. With the option off, nothing below changed."""
+        if settings.voice_brain_on():
+            return self.brain.handle(text, language, conversation_id, raw)
         decision = self.decide(text, language)
         how = decision.how
         if decision.route == 'local':

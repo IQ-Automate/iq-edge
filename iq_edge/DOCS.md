@@ -8,7 +8,12 @@ você edita.
 
 - Lê a casa para a IQ: versão do Home Assistant, entidades, automações, scripts e cenas.
 - Aplica na casa só as propostas que a IQ aprovou na plataforma (automações, scripts e cenas), com backup e reversão na plataforma.
-- Nunca liga, desliga ou abre nada a pedido da plataforma: ele não chama serviços do Home Assistant para ela.
+- As tarefas da plataforma nunca ligam, desligam ou abrem nada: elas não chamam serviços do Home Assistant. Isso não mudou na 0.3.0:
+  o canal de tarefas ainda não pode agir.
+- **Desde a 0.3.0, só com a opção `voice_brain` ligada:** um pedido falado nesta casa pode fazer o assistente do centro **agir na
+  casa**, só pela **lista fechada** de ações e com uma confirmação falada para abrir portão, garagem, porta ou janela e para
+  destrancar. Também é preciso que a chave da casa esteja ligada no centro (ela vem desligada). Com a opção desligada, nada mudou.
+  Veja **Voz pelo centro**.
 - Fala o Bom dia no alto-falante que você escolher, no horário e nos dias que você escolher, ou quando uma automação do Home
   Assistant dispara o evento `iq_bom_dia`.
 - Pede à plataforma o texto do Bom dia escrito por IA. A chave da IA fica só na plataforma: a casa manda só os dados do resumo
@@ -254,7 +259,8 @@ entidades expostas, porque ele só deve conversar. A classificação da platafor
 poder agir. O agente de conversa também não recebe quem está falando nem o aparelho: só as palavras, o idioma e o número da
 conversa.
 
-**O roteador só liga quando você escolhe um assistente**: `voice_agent_url` ou `voice_agent`. Com as opções de voz todas vazias, o
+**O roteador só liga quando você escolhe um assistente**: `voice_agent_url` ou `voice_agent` (ou, desde a 0.3.0, `voice_brain` em
+`on`: veja **Voz pelo centro**). Com as opções de voz todas vazias, o
 add-on é o que era na 0.2.4: não abre a porta 8098 e não cria arquivo novo. A opção `voice_route` sozinha não liga o roteador. A aba
 **Assistente** diz que o roteador está desligado e quais opções ligam.
 
@@ -340,6 +346,136 @@ quantos ninguém respondeu e o tempo médio da consulta à plataforma. Ela mostr
 palavras "agente por endereço" (nunca o endereço), e quem responde a conversa geral ("pelo centro" ou a entidade do agente de
 conversa). Nunca mostra o texto de um pedido.
 
+## Voz pelo centro (`voice_brain`, 0.3.0)
+
+**A promessa mudou.** Até a 0.2.7, a plataforma nunca pedia ao add-on que agisse na casa. Desde a 0.3.0, quando as duas chaves estão
+ligadas, um pedido falado nesta casa pode fazer o assistente do centro (o Claude da plataforma) **agir na casa**:
+
+- a opção `voice_brain` do add-on em `on` (vazia ou `off` = desligada); e
+- a chave **Voz que age na casa** desta casa, no centro (só a IQ liga; ela vem desligada, e tem um teto de gasto por dia).
+
+**Com a opção desligada, nada mudou:** o add-on é o da 0.2.7 e não executa nada para o centro, mesmo que o centro peça. O canal de
+tarefas da plataforma **ainda não pode agir** em nenhum caso: ele só lê a casa e grava as automações, scripts e cenas que a IQ
+aprovou.
+
+### As quatro guardas
+
+1. **Só em resposta a um pedido falado nesta casa.** O centro nunca começa nada: quem começa é sempre o add-on, quando o Home
+   Assistant entrega uma frase ao roteador.
+2. **Lista fechada.** Só estas ações, e só nos aparelhos expostos à voz que o add-on mandou ao centro naquele pedido:
+
+   | Tipo | Ações (campos aceitos) |
+   | --- | --- |
+   | `light` | ligar (`brightness_pct` 0 a 100, `color_temp_kelvin` 1000 a 12000, `rgb_color`), desligar, alternar |
+   | `switch`, `input_boolean`, `humidifier` | ligar, desligar, alternar |
+   | `fan` | ligar (`percentage`), desligar, alternar, mudar a velocidade (`percentage`) |
+   | `climate` | ligar, desligar, mudar a temperatura (`temperature` -40 a 130, `hvac_mode`), mudar o modo (`hvac_mode`) |
+   | `media_player` | ligar, desligar, alternar, volume (subir, descer, `volume_level` 0 a 1, `is_volume_muted`), tocar, pausar, parar, próxima, anterior, mudar a fonte (`source`) |
+   | `remote` | ligar (`activity`), desligar, alternar |
+   | `cover` | abrir, fechar, parar, mudar a posição (`position` 0 a 100) |
+   | `lock` | trancar, destrancar |
+   | `scene`, `script` | ativar |
+
+   Nada de alarme (nem armar), configuração, automação, evento, modelo de texto (template), botão, `lock.open` ou `cover.toggle`.
+3. **Confirmação falada, conferida no código.** Abrir um cover que não é cortina ou persiana (pela `device_class`: `shade`, `curtain`,
+   `blind`, `awning` e `shutter` abrem sem pergunta; portão, garagem, porta, janela e **cover sem `device_class`** pedem o sim),
+   destrancar uma fechadura e ligar um relé, cena ou script com nome de portão, garagem, fechadura, alarme ou interfone **nunca
+   acontecem no mesmo pedido**. O assistente pergunta ("Confirma abrir o Portão? Diga sim ou não?") e só um "sim" claro, na mesma
+   conversa e em até 30 segundos, libera **exatamente** aquela ação, **uma vez**. Fechar, parar e trancar não pedem confirmação.
+4. **Duas chaves:** a do centro, por casa e desligada por padrão, e esta opção.
+
+### O que o add-on confere sozinho
+
+O add-on não confia só no centro. Antes de chamar o Home Assistant, ele confere cada ação de novo:
+
+- a ação está na lista fechada acima (a mesma do centro, copiada no add-on);
+- cada aparelho foi mandado ao centro neste pedido e **ainda está exposto** ao assistente de voz (o add-on lê de novo a lista de
+  exposição do Home Assistant antes de cada grupo de ações; sem conseguir ler, nada é feito);
+- os campos são só os aceitos por aquela ação, dentro dos limites;
+- uma ação que pede confirmação só passa quando o próprio add-on lembra que o centro fez a pergunta nesta conversa há no máximo 30
+  segundos, e quando a ação é igual à que foi perguntada. Cada pergunta libera a ação uma vez só.
+
+Qualquer outra coisa é recusada: nada é chamado, e o centro recebe "recusado". O add-on só chama `POST /api/services/<tipo>/<ação>`
+da lista fechada e só lê estados (`GET /api/states`). Ele nunca chama eventos, modelos de texto, configuração ou outro caminho.
+
+### O caminho de um pedido
+
+1. **Primeiro, o assistente local do Home Assistant** (até 5 segundos), como no pedido simples da 0.2.5. Assim um comando exato
+   continua rápido e funciona sem internet. A regra:
+   - o Home Assistant agiu ou respondeu (`action_done` ou `query_answer`): o add-on fala a resposta dele, e o centro não é chamado;
+   - o Home Assistant não entendeu ou não achou o aparelho (erro `no_intent_match` ou `no_valid_targets`): o pedido vai ao centro;
+   - o Home Assistant entendeu e falhou (outro erro, como `failed_to_handle`): o add-on fala a frase dele, e o centro **não** é
+     chamado (uma segunda tentativa poderia agir duas vezes);
+   - sem resposta (fora do ar, erro HTTP, mais de 5 segundos): o pedido vai ao centro.
+2. **O assistente local é pulado** (o pedido vai direto ao centro) quando há uma pergunta de confirmação esperando nesta conversa.
+   Numa casa que expõe à voz **pelo menos um aparelho que pede confirmação para abrir** (ou quando o add-on não consegue ler o que está
+   exposto), ele também é pulado quando a frase tem:
+   - um verbo de abrir, subir, destrancar ou desarmar (abre, sobe, levanta, ergue, destranca, desarma; sube, alza; open, raise, lift,
+     up, unlock, disarm);
+   - uma palavra como portão, garagem, porta, janela, fechadura ou alarme;
+   - "tudo", "todas", "all" ou "everything" junto com um verbo de cover ("fecha tudo", "liga todas");
+   - o nome, um apelido ou o id de um aparelho que pede confirmação.
+
+   Numa casa que só expõe cortinas e persianas, o assistente local recebe esses pedidos ("sobe a persiana" continua rápido). Motivo:
+   o assistente local do Home Assistant não pergunta nada antes de abrir. Sem isso, "abre o portão" ou "levanta a porta da garagem"
+   abririam na hora.
+3. **Depois, o centro.** O add-on manda ao centro: as palavras, o idioma, o número da conversa do Home Assistant, a área do aparelho
+   que ouviu, o nome de quem falou (quando o Home Assistant sabe), o fuso da casa, a cidade (`voice_city`) e os aparelhos expostos à
+   voz (nome, área, estado e poucos atributos, como `device_class`, brilho e temperatura; no máximo 400). Texto com mais de 500
+   caracteres não vai: o add-on pede uma frase mais curta.
+4. O centro responde com a fala final ou com ações. O add-on confere e executa as ações (até 10 segundos cada, 12 no grupo) e
+   devolve o resultado, até o centro mandar a fala final. O pedido inteiro tem até 45 segundos.
+5. O classificador, a conversa geral e o assistente antigo (`voice_route`, `voice_chat_agent`, `voice_agent`, `voice_agent_url`)
+   **não são usados** com `voice_brain` ligada. Não há assistente de reserva: se o centro falha, o add-on fala uma frase curta na
+   hora.
+
+### Conversa aberta e o "sim"
+
+O Home Assistant só volta a ouvir sem a palavra de ativação quando a resposta termina com um ponto de interrogação (é a regra do
+registro de conversa que a integração Webhook Conversation usa). Por isso, quando o centro pede para manter a conversa aberta (a
+pergunta de confirmação, ou uma pergunta do assistente), o add-on faz a fala terminar com "?". O aparelho de voz precisa aceitar
+"continuar a conversa". Se ele não aceitar, diga a palavra de ativação e "sim" em até 30 segundos: o Home Assistant mantém o mesmo
+número de conversa por alguns minutos, e o "sim" vale do mesmo jeito.
+
+### Frases de falha
+
+| Quando | O add-on fala |
+| --- | --- |
+| O centro não respondeu a tempo, ou o pedido venceu (404 `turn`) | "Desculpe, demorei demais. Pode repetir?" |
+| Muitos pedidos seguidos (429 `rate`) | "Muitos pedidos seguidos. Espere um pouco." |
+| Casa não pareada, sem internet, credencial recusada (401), casa excluída (410), qualquer outro erro (400, 409, 413, 422, 5xx) ou resposta estranha | "Desculpe, o assistente não está disponível agora." |
+
+As frases saem em português, inglês ou espanhol, pelo idioma do pedido. As respostas do próprio centro (chave desligada, teto do dia,
+centro ocupado...) são faladas como vêm.
+
+### O que fica registrado
+
+Só números e códigos: no registro do add-on, uma linha por pedido (`Voz (voice_brain): <resultado> em <ms>; idas e voltas, ações
+feitas, ações recusadas`) e, na aba **Assistente**, os totais. **Nunca** as palavras, a fala, os nomes ou os estados dos aparelhos.
+Na memória, por 30 segundos, ficam só as chaves das ações que esperam o "sim" (tipo, ação e ids dos aparelhos).
+
+### Opções
+
+| Opção | O que faz | Vazio |
+| --- | --- | --- |
+| `voice_brain` | `on`: liga a voz pelo centro, que **pode agir na casa** (também precisa da chave da casa ligada no centro). `off`: desligada. Sozinha, ela já liga o roteador (não precisa de `voice_agent`). | desligada (`off`) |
+| `voice_city` | A cidade da casa, mandada ao centro com cada pedido (para o clima e perguntas da região). | nenhuma cidade |
+
+### Ligar a voz pelo centro (passos)
+
+1. Peça à IQ para ligar a chave **Voz que age na casa** desta casa no centro.
+2. Nas opções do add-on, escolha `voice_brain` = `on`. Se quiser, escreva a cidade em `voice_city`.
+3. Reinicie o add-on.
+4. Se a casa ainda não tem a entrada **IQ Roteador** na integração **Webhook Conversation**, faça os passos 4 a 6 de **Casa que já
+   usa a integração** (o endereço, o usuário e a senha estão na aba **Assistente**). Use o **Tempo limite** de 90 segundos.
+5. Fale um pedido para testar. Na aba **Assistente**, confira os números em **Voz pelo centro**.
+6. Para desligar: escolha `voice_brain` = `off` e reinicie o add-on. Ou escolha de novo o agente antigo no assistente de voz.
+
+**Limites conhecidos:** se o assistente local do Home Assistant demorar mais de 5 segundos, o pedido vai ao centro, mas o Home
+Assistant pode terminar a ação dele depois; uma ação de alternar pode então acontecer duas vezes. A confirmação depende da classe e
+dos nomes: um relé (`switch`) que abre um portão e cujo nome não diz isso (por exemplo, "Motor") não pede o "sim", nem no centro nem
+no add-on. Dê nomes claros a esses aparelhos (com "portão", "garagem"...), ou não os exponha ao assistente de voz.
+
 ## Problemas comuns
 
 - **"A plataforma recusou o código"**: o código está errado, venceu ou já foi usado. Peça outro.
@@ -368,6 +504,11 @@ conversa). Nunca mostra o texto de um pedido.
   (nada se perde). O **último motivo** diz por quê. `center:off` é normal enquanto o dono não liga a conversa nos Ajustes do centro.
   `center:limit`, `center:no_key` e `center:error` são do centro. `center:offline` e `center:timeout` são de rede. `home:...` é do
   agente de conversa da casa (fora do ar, erro, mais de 30 segundos ou o agente do próprio roteador: `home:itself`).
+- **Voz pelo centro fala "O controle por voz ainda não está ligado nesta casa"**: a opção `voice_brain` está ligada, mas a chave da
+  casa no centro não. Peça à IQ para ligar.
+- **Voz pelo centro: "Ações recusadas pelo add-on" sobe na aba Assistente**: o centro pediu algo que o add-on não aceitou (aparelho
+  que não está mais exposto, ação fora da lista ou sem a confirmação). Nada foi feito. Se a aba **Último resultado** mostra
+  `error:...`, o centro não respondeu (o código diz o motivo, por exemplo `error:offline` ou `error:rate`).
 
 ## Contrato v2 (para a equipe técnica)
 
@@ -401,6 +542,16 @@ vão também `say_unit` (`false` no modo de unidade pelo idioma: a fala diz só 
 Fontes com o mesmo nome vão juntas, como uma fonte só. O Bom dia preparado manda `names`
 vazio e `house_state: false`: o cumprimento e a casa entram na hora da fala.
 
+**Contrato v3 (0.3.0, só com `voice_brain` em `on`):** uma rota a mais, `POST voice-turn`, a única chamada feita com
+`X-IQ-Edge-Contract: 3` (as outras continuam com `2`). Começar: `{text (1 a 500), language?, conversation_id, room?, speaker?,
+time_zone?, city?, entities: [{id, name?, area?, state, attrs?}]}` (até 400 aparelhos; todo `cover` leva `attrs.device_class`, `null`
+quando o Home Assistant não tem; corpo até 480 KiB, cortando os últimos aparelhos). Continuar: `{turn_id, results: [{id, ok, states? |
+entities? | error}]}`. Resposta: `{status: "calls", turn_id, calls}` ou `{status: "done", outcome, speech, continue_conversation,
+pending?}`. Cada ida e volta tem até 35 s; o pedido inteiro, 45 s; cada chamada ao Home Assistant, 10 s. Erros 400, 401, 404, 409,
+410, 413, 422, 429 e 5xx viram uma frase curta (tabela em **Frases de falha**). O add-on confere de novo, antes de chamar o Home
+Assistant, a lista fechada, os aparelhos deste pedido e ainda expostos, os campos e a confirmação (ver **O que o add-on confere
+sozinho**). O texto, os aparelhos e a fala vão só no corpo da chamada: nunca no registro, em contador ou em erro.
+
 `voice-route` (0.2.5): uma tentativa e cerca de 2 s no total; depois disso o pedido segue para o assistente. Qualquer erro (401, 410,
 413, 422, 429, 5xx, tempo esgotado, resposta fora do formato) vira "assistente". Texto com mais de 500 caracteres nem vai à
 plataforma. `sensitive: true` nunca fica local, e o add-on nunca troca `agent` por `local`. O texto vai só no corpo da chamada:
@@ -411,7 +562,9 @@ nunca no registro, em contador ou em erro.
 IQ Edge connects this home to the IQ Autom8 platform (no Nabu Casa, no open port: the add-on calls the platform over HTTPS). Install
 it from the repository `https://github.com/IQ-Automate/iq-edge`, then type the 6-digit pairing code from IQ in the **IQ** tab →
 **Status** (or in the add-on's options). The **Good morning** page edits the spoken morning summary, its speaker and its schedule.
-The platform can read the home and apply only approved automations, scripts and scenes; it never calls a service.
+The platform's jobs can read the home and apply only approved automations, scripts and scenes; they never call a service (still true
+in 0.3.0: the jobs channel still cannot act). Since 0.3.0, only when the option `voice_brain` is `on` AND the home's switch is on in the
+center (off by default), a request spoken in this home can make the center's assistant act in the home (see the last paragraph).
 Since 0.2.0 the good morning text is written by the platform's AI (the key stays on the platform; the home sends only the
 summary's data) and falls back to the rule text; it is prepared ahead so it is spoken at once; and an automation can trigger it
 with the event `iq_bom_dia` (optional `event_data: {language: en}`). When the speech ends, the add-on fires the event
@@ -468,3 +621,22 @@ not in it. Text over 500 characters is not sent to the center, which has 25 s to
 not asked for the conversation, and the tab counts how many conversations would go; with `off` nothing changes. `voice_chat_agent` on its
 own does not turn the router on. The chat agent must NOT be able to control the house: create it without Home Assistant control and with
 no exposed entities.
+
+Since 0.3.0 (contract v3) the option `voice_brain` (`off` when empty) changes the promise for this home: with `on`, each spoken request
+goes first to Home Assistant's local assistant (5 s; its answer is spoken when it acted or answered, or when it understood and failed; the
+request goes on only when it did not understand, found no such device or did not answer) and then to the center's brain (`voice-turn`,
+the only call sent with contract 3), which may make the home ACT, only through the closed list of actions (lights, switches, fans,
+climate, media players, remotes, covers, locks, scenes and scripts, with fixed data fields and limits; never alarms, configuration,
+events or templates) and only on the devices exposed to voice that this request sent. Opening a cover that is not a shade, curtain,
+blind, awning or shutter (by its `device_class`; a cover without one counts), unlocking, and a relay, scene or script named for a
+gate, garage, lock or alarm need a spoken yes in the next request of the same conversation within 30 s; closing, stopping and locking
+do not. The add-on checks all of this again on its own before calling Home Assistant (the closed list, the devices of this request and
+still exposed, read fresh from Home Assistant's expose list, the data fields, and its own memory of the question), refuses anything
+else, and, in a home that exposes a device needing a yes (or whose exposure cannot be read), keeps the local assistant away from
+open, raise, unlock and disarm verbs (sobe, levanta, alza, lift, up...), words such as gate or garage, "all" with a cover verb and the
+names of those devices (it has no confirmation step). It sends the words, the
+language, the conversation id, the area of the device that heard, the speaker's name, the time zone, the city (`voice_city`) and the
+exposed devices (name, area, state, a few attributes; at most 400). When the center asks to keep listening, the speech is made to end
+with "?" (that is what makes Home Assistant listen again). The classifier, the chat answerer and the old agent are not used; a failure is
+a short spoken sentence, with no other agent. Only numbers and codes are logged. With the option off nothing changed, and the jobs
+channel still cannot act.

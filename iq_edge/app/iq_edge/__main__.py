@@ -1,6 +1,6 @@
 """python -m iq_edge: the tab (ingress, port 8099), the platform loop (pairing, long-poll, heartbeat, rotation), the Bom dia's
-automatic speech and Home Assistant's event iq_bom_dia (websocket, lote A5) and, only when voice_agent or voice_agent_url is set, the
-voice router's door (port 8098, lote J1b), until the Supervisor stops the container (SIGTERM)."""
+automatic speech and Home Assistant's event iq_bom_dia (websocket, lote A5) and, only when voice_agent or voice_agent_url is set (or,
+0.3.0, voice_brain is `on`), the voice router's door (port 8098, lote J1b), until the Supervisor stops the container (SIGTERM)."""
 import logging
 import signal
 import threading
@@ -42,8 +42,11 @@ def main():
     if voice_server:
         chat_agent = settings.voice_chat_agent()  # 0.2.7: the entity that only chats (its id is no secret); empty = the center's Claude
         log.info('Roteador de voz na porta %s; modo %s; %s; conversa geral %s.', settings.voice_port(), settings.voice_route_mode(),
-                 {'url': 'assistente por endereço', 'refused': 'endereço do assistente recusado', 'entity': 'assistente escolhido'}[
-                     settings.voice_agent_kind()], f'pelo agente de conversa {chat_agent}' if chat_agent else 'pelo centro')
+                 {'url': 'assistente por endereço', 'refused': 'endereço do assistente recusado', 'entity': 'assistente escolhido'}.get(
+                     settings.voice_agent_kind(), 'sem assistente principal'), f'pelo agente de conversa {chat_agent}' if chat_agent else 'pelo centro')
+        if settings.voice_brain_on():  # 0.3.0 (lote V1b): said at every start, so the log shows the home can act by voice
+            log.info('Voz pelo centro (voice_brain) ligada: primeiro o assistente local do Home Assistant; depois o assistente do centro, '
+                     'que pode agir na casa só pela lista fechada e com a confirmação falada (se a chave da casa estiver ligada no centro).')
     stopped = threading.Event()
 
     def stop(*_):

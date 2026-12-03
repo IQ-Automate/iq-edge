@@ -65,5 +65,11 @@ configuration:
   voice_agent_password:
     name: Voice router — assistant password
     description: The password for the address above. Type the same password as in the old entry. Empty (default) = none.
+  voice_brain:
+    name: Voice by the IQ center (can act in the home)
+    description: "on: each spoken request goes first to Home Assistant's local assistant; if it does not understand, the IQ center's assistant answers and CAN ACT IN THE HOME, only through a closed list of actions and with a spoken yes to open a gate, garage, door or window or to unlock a lock. It also needs the home's switch on in the IQ center (off by default). With on, the classifier, the chat answerer and the old assistant are not used. off or empty (default) = nothing changes and the add-on never acts for the center."
+  voice_city:
+    name: Voice by the IQ center — city
+    description: The home's city, sent with each request to the IQ center's assistant (for the weather and local questions). Empty (default) = no city is sent.
 network:
   8098/tcp: "Voice router for Home Assistant (webhook-conversation). Not needed on the host: Home Assistant reaches it inside."
