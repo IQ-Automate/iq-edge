@@ -205,6 +205,28 @@ class MainTests(EdgeCase):
         for secret in ('usuario-secreto', 'senha-secreta', 'agent.local'):
             self.assertNotIn(secret, logged)
 
+    def test_voice_brain_alone_starts_the_door_and_says_so(self):
+        """0.3.0 (lote V1b): voice_brain `on` opens the door with no main agent; the start log says the home can act by voice; the tab
+        shows the brain's numbers; a request of a home that is not paired is a short sentence (no other agent: there is none)."""
+        os.environ['IQ_HA_WS_URL'] = 'ws://127.0.0.1:9/core/websocket'  # (no websocket here: the expose list cannot be read)
+        self.options(voice_brain='on', voice_city='Cidade Teste')
+        port = free_port()
+        self.start(port)
+        self.assertTrue(self.wait_for(port))
+        status, answer = self.post(port, voice_http.password())
+        self.assertEqual((status, answer), (200, {'output': 'Desculpe, o assistente não está disponível agora.'}))
+        self.assertEqual([body['agent_id'] for body in self.ha.conversations], ['conversation.home_assistant'])  # the local one first
+        self.assertEqual(self.center.routed + self.center.chatted + self.center.turned, [])  # not paired: nothing went to the center
+        logged = '\n'.join(self.records.lines)
+        self.assertIn('Opções do roteador de voz: voice_brain, voice_city.', logged)
+        self.assertIn('Voz pelo centro (voice_brain) ligada', logged)
+        self.assertIn('sem assistente principal', logged)
+        self.assertIn('Voz (voice_brain): error:unpaired em', logged)
+        self.assertNotIn('Cidade Teste', logged)
+        page = self.page('/assistente')[1]
+        self.assertIn('Voz pelo centro (voice_brain ligada)', page)
+        self.assertIn('<dt>Sem resposta do centro</dt><dd>1</dd>', page)
+
     def test_a_port_that_is_taken_does_not_stop_the_add_on(self):
         self.options(voice_agent='conversation.iq_assistant')
         with mock.patch.object(main_module.voice_http, 'start', side_effect=OSError('address in use')):  # (Windows lets a port be shared)
