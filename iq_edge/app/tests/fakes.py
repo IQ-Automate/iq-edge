@@ -51,6 +51,9 @@ class FakeHA(_Server):
         # agent_id to (status, JSON) or to a function of the body returning that; without an entry the local assistant answers with an
         # error response (no intent matched) and any other agent with a sentence, both keeping the conversation id they were given
         self.conversations, self.conversation_answers, self.conversation_delay = [], {}, 0
+        # 0.3.0 (lote V1b): POST /api/services/<domain>/<service> answers (status, JSON) from `service_answers` (by path, a pair or a
+        # function of the body); without an entry, 200 and an empty list of changed states, as before
+        self.service_answers = {}
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -119,8 +122,11 @@ class FakeHA(_Server):
                     given = given(data) if callable(given) else given
                     return self.answer(*(given or fake.default_conversation(data)))
                 if method == 'POST' and path.startswith('/api/services/'):
-                    fake.service_calls.append((path, json.loads(body) if body else None))
-                    return self.answer(200, [])  # the Bom dia's own speech only (tts.speak, volume_set...); the relay never comes here
+                    data = json.loads(body) if body else None
+                    fake.service_calls.append((path, data))
+                    given = fake.service_answers.get(path)  # (0.3.0: the brain's calls; the Bom dia's own speech gets the default)
+                    given = given(data) if callable(given) else given
+                    return self.answer(*(given or (200, [])))  # the relay never comes here
                 if method == 'POST' and path.startswith('/api/events/'):
                     fake.events.append((path[len('/api/events/'):], json.loads(body) if body else None))
                     return self.answer(200, {'message': 'Event fired.'})
@@ -176,6 +182,10 @@ class FakeCenter(_Server):
         # owner turns it on (the default here too); `chat_delay` seconds before answering; every call kept with its headers
         self.chat_answer = (200, {'answer': 'none', 'reason': 'off', 'ms': 3}, {})
         self.chatted, self.chat_delay = [], 0
+        # voice-turn (0.3.0, contract v3: only with X-IQ-Edge-Contract: 3): each call takes the next of `turn_answers` ((status, JSON or
+        # raw bytes, extra headers), or a function of the body returning that); none left = `done` with outcome `off` (the switch of the
+        # home is off by default in the real center); `turn_delay` seconds before answering; every call kept with its headers
+        self.turn_answers, self.turned, self.turn_delay = [], [], 0
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -202,7 +212,7 @@ class FakeCenter(_Server):
                 data = json.loads(body) if body else {}
                 path = self.path.split('?', 1)[0][len('/api/edge/v1/'):]
                 fake.log.append((method, path, data))
-                if self.headers.get('X-IQ-Edge-Contract') != '2':
+                if self.headers.get('X-IQ-Edge-Contract') != ('3' if path == 'voice-turn' else '2'):
                     return self.answer(400, {'error': 'contract'})
                 if method == 'POST' and path == 'pair':
                     if data.get('code') != fake.code:
@@ -268,6 +278,26 @@ class FakeCenter(_Server):
                     if fake.chat_delay:
                         time.sleep(fake.chat_delay)
                     status, answer, extra = fake.chat_answer
+                    raw = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
+                    try:  # a slow answer: the add-on may have given up and closed the connection already
+                        self.send_response(status)
+                        self.send_header('Content-Type', 'application/json')
+                        self.send_header('Content-Length', str(len(raw)))
+                        for name, value in extra.items():
+                            self.send_header(name, value)
+                        self.end_headers()
+                        self.wfile.write(raw)
+                    except OSError:
+                        pass
+                    return None
+                if method == 'POST' and path == 'voice-turn':
+                    fake.turned.append({'body': data, 'headers': dict(self.headers), 'raw': body})
+                    if fake.turn_delay:
+                        time.sleep(fake.turn_delay)
+                    given = fake.turn_answers.pop(0) if fake.turn_answers else (200, {
+                        'status': 'done', 'turn_id': None, 'outcome': 'off', 'continue_conversation': False, 'ms': 1,
+                        'speech': 'O controle por voz ainda não está ligado nesta casa.'}, {})
+                    status, answer, extra = given(data) if callable(given) else given
                     raw = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
                     try:  # a slow answer: the add-on may have given up and closed the connection already
                         self.send_response(status)

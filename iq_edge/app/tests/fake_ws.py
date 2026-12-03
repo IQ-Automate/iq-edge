@@ -62,6 +62,7 @@ class _Conn:
 class FakeWebSocketHA:
     def __init__(self, token=TOKEN):
         self.token, self.answer_pings = token, True
+        self.results = {}  # 0.3.0: a command type -> its result (the brain's reads: expose list, area registry); unknown = success false
         self.received, self.pongs, self.connections, self.subscriptions = [], [], 0, []
         self.changed = threading.Condition()
         self.listener = socket.socket()
@@ -124,6 +125,9 @@ class FakeWebSocketHA:
                     self._note(subscriptions=(conn, message['id'], message.get('event_type')))
                 elif message.get('type') == 'ping' and self.answer_pings:
                     conn.send_json({'id': message['id'], 'type': 'pong'})
+                elif 'id' in message and message.get('type') != 'ping':
+                    found = message.get('type') in self.results
+                    conn.send_json({'id': message['id'], 'type': 'result', 'success': found, 'result': self.results.get(message.get('type'))})
         except (OSError, ConnectionError, ValueError, IndexError):
             try:
                 sock.close()
