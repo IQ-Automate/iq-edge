@@ -65,5 +65,11 @@ configuration:
   voice_agent_password:
     name: Roteador de voz — senha do assistente
     description: A senha do endereço acima. Digite a mesma senha da entrada antiga. Vazio (padrão) = nenhuma.
+  voice_brain:
+    name: Voz pelo centro IQ (pode agir na casa)
+    description: "on: cada pedido falado vai primeiro ao assistente local do Home Assistant; se ele não entender, o assistente do centro IQ responde e PODE AGIR NA CASA, só por uma lista fechada de ações e com um sim falado para abrir portão, garagem, porta ou janela ou destrancar uma fechadura. Também precisa da chave da casa ligada no centro IQ (desligada por padrão). Com on, o classificador, a conversa geral e o assistente antigo não são usados. off ou vazio (padrão) = nada muda e o add-on nunca age para o centro."
+  voice_city:
+    name: Voz pelo centro IQ — cidade
+    description: A cidade da casa, enviada com cada pedido ao assistente do centro IQ (para o clima e perguntas locais). Vazio (padrão) = nenhuma cidade é enviada.
 network:
   8098/tcp: "Roteador de voz para o Home Assistant (webhook-conversation). Não precisa abrir no aparelho: o Home Assistant chega por dentro."

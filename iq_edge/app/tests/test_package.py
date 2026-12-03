@@ -93,7 +93,7 @@ class PackageTests(unittest.TestCase):
         changelog = (ADDON / 'CHANGELOG.md').read_text(encoding='utf-8')
         entry = changelog[changelog.index('## 0.2.5'):changelog.index('## 0.2.4')]
         self.assertEqual(changelog.count('## 0.2.5'), 1)
-        self.assertEqual(re.findall(r'^## (\d+\.\d+\.\d+)$', changelog, re.M)[:3], ['0.2.7', '0.2.6', '0.2.5'])  # 0.2.7 (the chat agent) sits on top of them
+        self.assertEqual(re.findall(r'^## (\d+\.\d+\.\d+)$', changelog, re.M)[:4], ['0.3.0', '0.2.7', '0.2.6', '0.2.5'])  # 0.2.7 (the chat agent) and 0.3.0 (the brain) on top
         for option in ('voice_agent', 'voice_route', *env):
             self.assertIn(f'`{option}`', docs, option)
             self.assertIn(f'`{option}`', entry, option)
@@ -107,8 +107,8 @@ class PackageTests(unittest.TestCase):
         """0.2.7: voice_chat_agent is optional (out of `options`), takes exactly what voice_agent takes, is read from IQ_VOICE_CHAT_AGENT,
         has a name and a description in both languages that say it must not control the house, and is in the docs and the changelog."""
         config = yaml.safe_load((ADDON / 'config.yaml').read_text(encoding='utf-8'))
-        self.assertEqual(config['version'], '0.2.7')
-        self.assertEqual(iq_edge.__version__, '0.2.7')
+        self.assertEqual(config['version'], '0.3.0')  # (0.2.7 when this option came; 0.3.0 since the brain, lote V1b)
+        self.assertEqual(iq_edge.__version__, '0.3.0')
         self.assertEqual(config['schema']['voice_chat_agent'], config['schema']['voice_agent'])  # the same shape: conversation.<name>?
         self.assertNotIn('voice_chat_agent', config['options'])
         self.assertEqual(settings.VOICE_OPTIONS['voice_chat_agent'], 'IQ_VOICE_CHAT_AGENT')
@@ -126,6 +126,35 @@ class PackageTests(unittest.TestCase):
         self.assertIn('não deve ter controle da casa', docs)
         self.assertIn('Conversa e perguntas gerais', docs)
         self.assertIn('`voice_chat_agent`', changelog[changelog.index('## 0.2.7'):changelog.index('## 0.2.6')])
+
+    def test_the_brain_options(self):
+        """0.3.0 (lote V1b): voice_brain (off|on, optional: empty = off) and voice_city are out of `options`, read from IQ_VOICE_BRAIN and
+        IQ_VOICE_CITY, have both translations (the brain's says plainly that it can act in the home and needs the center's switch), and
+        the docs, the changelog and the README say the promise changed only with the option on."""
+        config = yaml.safe_load((ADDON / 'config.yaml').read_text(encoding='utf-8'))
+        self.assertEqual((config['version'], iq_edge.__version__), ('0.3.0', '0.3.0'))
+        self.assertEqual(config['schema']['voice_brain'], 'list(' + '|'.join(settings.BRAIN_MODES) + ')?')
+        self.assertEqual(settings.BRAIN_MODES, ('off', 'on'))
+        self.assertEqual(config['schema']['voice_city'], 'str(0,80)?')
+        for option, variable in (('voice_brain', 'IQ_VOICE_BRAIN'), ('voice_city', 'IQ_VOICE_CITY')):
+            self.assertEqual(settings.VOICE_OPTIONS[option], variable)
+            self.assertNotIn(option, config['options'])
+        self.assertEqual(config['ports'], {'8098/tcp': None})  # still not published on the host
+        for name, acts, switch in (('en', 'CAN ACT IN THE HOME', 'switch'), ('pt-BR', 'PODE AGIR NA CASA', 'chave')):
+            translations = yaml.safe_load((ADDON / 'translations' / f'{name}.yaml').read_text(encoding='utf-8'))['configuration']
+            self.assertIn(acts, translations['voice_brain']['description'], name)
+            self.assertIn(switch, translations['voice_brain']['description'], name)
+            self.assertTrue(translations['voice_city']['name'] and translations['voice_city']['description'], name)
+        docs = ' '.join((ADDON / 'DOCS.md').read_text(encoding='utf-8').split())
+        changelog = (ADDON / 'CHANGELOG.md').read_text(encoding='utf-8')
+        entry = ' '.join(changelog[changelog.index('## 0.3.0'):changelog.index('## 0.2.7')].split())
+        for text in (docs, entry):
+            for option in ('`voice_brain`', '`voice_city`'):
+                self.assertIn(option, text)
+            self.assertIn('lista fechada', text)
+            self.assertIn('Com a opção desligada, nada mudou', text)
+            self.assertIn('ainda não pode agir', text)  # the jobs channel
+        self.assertIn('pode agir na casa', ' '.join((REPO / 'README.md').read_text(encoding='utf-8').split()))
 
     def test_dockerfile_and_repository(self):
         dockerfile = (ADDON / 'Dockerfile').read_text(encoding='utf-8')

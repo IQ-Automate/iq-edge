@@ -4,6 +4,8 @@ rotation every 30 days, unpairing, the client's Bom dia sent to the center and t
 (briefing-compose, lote A5: only data goes, the key and the prompt stay in the center). Since 0.2.5 (lote J1b) the voice router asks
 voice-route where a spoken request must go (local assistant or the home's agent): one try, about 2 s in all, any failure = NoRoute.
 Since 0.2.7 a general conversation can be answered by the center's Claude (voice-chat): one try, 25 s at most, any failure = NoChat.
+Since 0.3.0 (lote V1b, contract v3) a spoken request can be a turn of the center's brain (voice-turn, the only call sent with contract 3):
+one try per round trip, 35 s at most, any failure = NoTurn; brain.py checks every call the center asks for before anything is done.
 
 The credential (32 random bytes from the center, delivered once) lives only in /data/edge.json (mode 600) and in the Authorization
 header of each call; never in a log, the tab or an answer. A code the center refused is never sent again by itself (it would spend
@@ -41,6 +43,12 @@ MAX_CHAT_TURN = 600  # each text of the history
 MAX_CHAT_HISTORY = 6  # items (3 exchanges), oldest first
 MAX_CHAT_SPEECH = 800
 MAX_CHAT_BODY = 8000  # bytes of the request body (UTF-8, not escaped): the center answers 413 above 8 KiB
+# 0.3.0 (lote V1b): voice-turn, contract v3. Only this route is called with X-IQ-Edge-Contract: 3 (the others keep sending 2).
+TURN_CONTRACT = '3'
+TURN_WAIT = 35.0  # seconds to wait for one voice-turn answer: the center's 30 s budget for the whole turn plus the network
+TURN_CONNECT = 3.0
+MAX_TURN_BODY = 480 * 1024  # bytes (UTF-8, not escaped): the center answers 413 above 512 KiB; the caller cuts the entity list first
+TURN_ERRORS = {400: 'contract', 401: 'revoked', 404: 'turn', 409: 'busy', 410: 'home_deleted', 413: 'too_big', 422: 'invalid', 429: 'rate'}
 logger = logging.getLogger('iq_edge.center')
 
 
@@ -81,6 +89,16 @@ class NoChat(Exception):
         super().__init__(reason)
 
 
+class NoTurn(Exception):
+    """A voice-turn call (contract v3, 0.3.0) got no usable answer: not paired, offline, slow, an error status of the contract (`contract`,
+    `revoked`, `turn`, `busy`, `home_deleted`, `too_big`, `invalid`, `rate`, `http_<n>`) or a malformed answer. The brain speaks a short
+    sentence; there is no other agent to try. `reason` is a short code, never data."""
+
+    def __init__(self, reason):
+        self.reason = reason
+        super().__init__(reason)
+
+
 def _now_iso():
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
@@ -112,6 +130,8 @@ class Center:
         self.route_session.trust_env = False
         self.chat_session = requests.Session()  # voice-chat: its own too (a slow answer must not hold the others)
         self.chat_session.trust_env = False
+        self.turn_session = requests.Session()  # voice-turn (0.3.0): its own too
+        self.turn_session.trust_env = False
         self._local = threading.local()  # a preview job's deadline (the center gives up on it after that)
 
     # ---- the credential file ----
@@ -151,10 +171,11 @@ class Center:
 
     # ---- HTTP to the center ----
 
-    def _request(self, method, route, body=None, timeout=20, credential=None, auth=True, session=None, raw=None):
+    def _request(self, method, route, body=None, timeout=20, credential=None, auth=True, session=None, raw=None, contract=None):
         """(status, data, headers). Revoked on 401 of an authenticated call; requests' errors go up (the loop backs off). `raw`: the
-        JSON body already encoded (bytes), sent as it is instead of `body` (voice-chat measures its size, so it must know the bytes)."""
-        headers = {'X-IQ-Edge-Contract': CONTRACT, 'Accept': 'application/json'}
+        JSON body already encoded (bytes), sent as it is instead of `body` (voice-chat measures its size, so it must know the bytes).
+        `contract`: the version header of this call; only voice-turn sends '3' (0.3.0), every other call keeps CONTRACT."""
+        headers = {'X-IQ-Edge-Contract': contract or CONTRACT, 'Accept': 'application/json'}
         if auth:
             data = self.credential()
             if not data:
@@ -432,6 +453,45 @@ class Center:
             reason = data.get('reason')
             raise NoChat(reason if reason in CHAT_REASONS else 'bad_response')
         raise NoChat('bad_response')
+
+    # ---- one round trip of a spoken turn answered by the center's brain (voice-turn, contract v3, 0.3.0) ----
+
+    def voice_turn(self, body, budget=TURN_WAIT):
+        """POST voice-turn with X-IQ-Edge-Contract: 3: `body` is a start ({text, language, conversation_id, room, speaker, time_zone, city,
+        entities}) or a continue ({turn_id, results}). Returns the center's answer, a dict whose `status` is "calls" or "done" (brain.py
+        checks the rest: it never trusts the center). One try and `budget` seconds in all (at most TURN_WAIT): the call runs in its own
+        thread and is left behind when it is late. Anything else -> NoTurn(reason). The words and the home data go only in the body of
+        this call: never in a log, a counter or an error."""
+        if not self.paired():
+            raise NoTurn('unpaired')
+        budget = min(TURN_WAIT, budget)
+        if budget <= 0.5:
+            raise NoTurn('timeout')
+        raw = json.dumps(body, ensure_ascii=False).encode('utf-8')
+        if len(raw) > MAX_TURN_BODY:
+            raise NoTurn('too_big')
+        done = queue.Queue(maxsize=1)
+        timeout = (min(TURN_CONNECT, budget), budget)
+
+        def ask():
+            try:
+                done.put(self._request('POST', 'voice-turn', timeout=timeout, session=self.turn_session, raw=raw, contract=TURN_CONTRACT))
+            except Revoked:
+                done.put((401, None, None))
+            except requests.Timeout:
+                done.put(('timeout', None, None))
+            except Exception:  # offline, and anything unexpected: a short spoken failure, never another agent
+                done.put(('offline', None, None))
+        threading.Thread(target=ask, name='iq-edge-turn', daemon=True).start()
+        try:
+            status, data, _ = done.get(timeout=budget)
+        except queue.Empty:
+            raise NoTurn('timeout') from None
+        if status != 200:
+            raise NoTurn(status if isinstance(status, str) else TURN_ERRORS.get(status, f'http_{status}'))
+        if not isinstance(data, dict) or data.get('status') not in ('calls', 'done'):
+            raise NoTurn('bad_response')
+        return data
 
     # ---- heartbeat, rotation, the client's Bom dia, unpair ----
 
