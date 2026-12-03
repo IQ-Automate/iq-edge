@@ -8,6 +8,7 @@ The integration's request (POST, JSON, one per spoken sentence; every field but 
   language         "pt-BR", "en", ...                             -- used
   agent_id         the integration's own entity (conversation.x)  -- used only to catch a router pointed at itself
   user_id, user_name, device_id, device_info, messages, system_prompt, exposed_entities (a JSON text or a list), stream -- ignored
+  (0.3.0: with the option voice_brain on, brain.py reads user_name, device_info.area_id and exposed_entities from the same bytes)
 With an agent by address (option voice_agent_url) the request is not rebuilt: its bytes go to the agent as they came (user_id, device_id,
 device_info and the rest included) and the agent's answer goes back as it is: status, content type and body (voice.Forwarded).
 The answer: `{"output": "<speech>"}` (the integration's default output field) or, when the request says `"stream": true`
