@@ -116,6 +116,22 @@ class StatusTests(WebCase):
         self.assertRegex(html, r'<dt>AI by the platform</dt><dd>ok \(last time \d\d:\d\d\)</dd>')
         self.assertIn('<dd>Home Assistant refused the access</dd>', html)
 
+    def test_the_family_whatsapp_line(self):
+        """0.4.0 (lote WC1b): the option whatsapp_brain and, when on, the text turns since the start (codes and numbers only)."""
+        self.edge.pair('123456')
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop('IQ_WHATSAPP_BRAIN', None)
+        self.assertIn('<dt>WhatsApp da família</dt><dd>desligado (opção whatsapp_brain)</dd>', self.call('GET', '/')[1])
+        os.environ['IQ_WHATSAPP_BRAIN'] = 'on'
+        self.edge.text_brain = mock.Mock(stats=lambda: {'text': 3, 'text_last': 'ok'})
+        self.assertIn('<dd>ligado: a casa age por mensagem, sem abrir portão, garagem nem fechadura · 3 pedido(s) desde o início · último: ok</dd>',
+                      self.call('GET', '/')[1])
+        os.environ['IQ_WHATSAPP_BRAIN'] = 'direct'
+        html = self.call('GET', '/', headers={'Accept-Language': 'en'})[1]
+        self.assertIn('<dt>Family WhatsApp</dt><dd>direct: gate, garage and lock too, only for members IQ allowed · 3 request(s) since the start', html)
+
 
 class BriefingTests(WebCase):
     def setUp(self):

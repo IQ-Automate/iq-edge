@@ -93,7 +93,7 @@ class PackageTests(unittest.TestCase):
         changelog = (ADDON / 'CHANGELOG.md').read_text(encoding='utf-8')
         entry = changelog[changelog.index('## 0.2.5'):changelog.index('## 0.2.4')]
         self.assertEqual(changelog.count('## 0.2.5'), 1)
-        self.assertEqual(re.findall(r'^## (\d+\.\d+\.\d+)$', changelog, re.M)[:4], ['0.3.0', '0.2.7', '0.2.6', '0.2.5'])  # 0.2.7 (the chat agent) and 0.3.0 (the brain) on top
+        self.assertEqual(re.findall(r'^## (\d+\.\d+\.\d+)$', changelog, re.M)[:4], ['0.4.0', '0.3.0', '0.2.7', '0.2.6'])  # 0.2.7 (the chat agent), 0.3.0 (the brain) and 0.4.0 (the family's WhatsApp) on top
         for option in ('voice_agent', 'voice_route', *env):
             self.assertIn(f'`{option}`', docs, option)
             self.assertIn(f'`{option}`', entry, option)
@@ -107,8 +107,8 @@ class PackageTests(unittest.TestCase):
         """0.2.7: voice_chat_agent is optional (out of `options`), takes exactly what voice_agent takes, is read from IQ_VOICE_CHAT_AGENT,
         has a name and a description in both languages that say it must not control the house, and is in the docs and the changelog."""
         config = yaml.safe_load((ADDON / 'config.yaml').read_text(encoding='utf-8'))
-        self.assertEqual(config['version'], '0.3.0')  # (0.2.7 when this option came; 0.3.0 since the brain, lote V1b)
-        self.assertEqual(iq_edge.__version__, '0.3.0')
+        self.assertEqual(config['version'], '0.4.0')  # (0.2.7 when this option came; 0.3.0 since the brain, lote V1b; 0.4.0 since WC1b)
+        self.assertEqual(iq_edge.__version__, '0.4.0')
         self.assertEqual(config['schema']['voice_chat_agent'], config['schema']['voice_agent'])  # the same shape: conversation.<name>?
         self.assertNotIn('voice_chat_agent', config['options'])
         self.assertEqual(settings.VOICE_OPTIONS['voice_chat_agent'], 'IQ_VOICE_CHAT_AGENT')
@@ -132,7 +132,7 @@ class PackageTests(unittest.TestCase):
         IQ_VOICE_CITY, have both translations (the brain's says plainly that it can act in the home and needs the center's switch), and
         the docs, the changelog and the README say the promise changed only with the option on."""
         config = yaml.safe_load((ADDON / 'config.yaml').read_text(encoding='utf-8'))
-        self.assertEqual((config['version'], iq_edge.__version__), ('0.3.0', '0.3.0'))
+        self.assertEqual((config['version'], iq_edge.__version__), ('0.4.0', '0.4.0'))
         self.assertEqual(config['schema']['voice_brain'], 'list(' + '|'.join(settings.BRAIN_MODES) + ')?')
         self.assertEqual(settings.BRAIN_MODES, ('off', 'on'))
         self.assertEqual(config['schema']['voice_city'], 'str(0,80)?')
@@ -155,6 +155,38 @@ class PackageTests(unittest.TestCase):
             self.assertIn('Com a opção desligada, nada mudou', text)
             self.assertIn('ainda não pode agir', text)  # the jobs channel
         self.assertIn('pode agir na casa', ' '.join((REPO / 'README.md').read_text(encoding='utf-8').split()))
+
+    def test_the_whatsapp_option(self):
+        """0.4.0 (lote WC1b): whatsapp_brain (off|on|direct, optional: empty = off) is out of `options`, read from IQ_WHATSAPP_BRAIN, has both
+        translations (they say plainly the home can act and that gate and lock need direct), and the docs, the changelog and the README
+        say the text never comes to the home and that with the option off nothing changed."""
+        config = yaml.safe_load((ADDON / 'config.yaml').read_text(encoding='utf-8'))
+        self.assertEqual(config['schema']['whatsapp_brain'], 'list(' + '|'.join(settings.WHATSAPP_MODES) + ')?')
+        self.assertEqual(settings.WHATSAPP_MODES, ('off', 'on', 'direct'))
+        self.assertEqual(settings.VOICE_OPTIONS['whatsapp_brain'], 'IQ_WHATSAPP_BRAIN')
+        self.assertNotIn('whatsapp_brain', config['options'])
+        for name, acts, direct in (('en', 'CAN MAKE THE HOME ACT', 'With direct'), ('pt-BR', 'PODE FAZER A CASA AGIR', 'Com direct')):
+            translations = yaml.safe_load((ADDON / 'translations' / f'{name}.yaml').read_text(encoding='utf-8'))['configuration']
+            self.assertIn(acts, translations['whatsapp_brain']['description'], name)
+            self.assertIn(direct, translations['whatsapp_brain']['description'], name)
+        docs = ' '.join((ADDON / 'DOCS.md').read_text(encoding='utf-8').split())
+        changelog = (ADDON / 'CHANGELOG.md').read_text(encoding='utf-8')
+        entry = ' '.join(changelog[changelog.index('## 0.4.0'):changelog.index('## 0.3.0')].split())
+        for text in (docs, entry):
+            self.assertIn('`whatsapp_brain`', text)
+            self.assertIn('`text_turn`', text)
+            self.assertIn('nunca o texto', text)
+            self.assertIn('ainda não pode agir', text)
+        self.assertIn('Com a opção vazia ou `off`, nada mudou', docs)
+        self.assertIn('## WhatsApp da família (`whatsapp_brain`, 0.4.0)', (ADDON / 'DOCS.md').read_text(encoding='utf-8'))
+        self.assertIn('`whatsapp_brain`', (REPO / 'README.md').read_text(encoding='utf-8'))
+        with mock.patch.dict(os.environ):
+            for value, mode in ((None, 'off'), ('', 'off'), ('off', 'off'), ('ON', 'on'), (' direct ', 'direct'), ('sim', 'off')):
+                if value is None:
+                    os.environ.pop('IQ_WHATSAPP_BRAIN', None)
+                else:
+                    os.environ['IQ_WHATSAPP_BRAIN'] = value
+                self.assertEqual(settings.whatsapp_brain(), mode, value)
 
     def test_dockerfile_and_repository(self):
         dockerfile = (ADDON / 'Dockerfile').read_text(encoding='utf-8')

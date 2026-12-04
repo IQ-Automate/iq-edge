@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.0
+
+- **WhatsApp da família, só com a opção nova `whatsapp_brain` ligada.** Com `whatsapp_brain` em `on` **e** com a chave da casa ligada no
+  centro (ela vem desligada), um membro desta casa cadastrado pela IQ que escreve ao WhatsApp da IQ pode fazer o assistente do centro
+  **agir na casa**, pela mesma **lista fechada** da voz. Por mensagem não há pergunta de confirmação: com `on`, a casa **nunca** abre
+  portão, garagem ou porta nem destranca por mensagem; com `direct`, isso também, só quando o centro marca a ação como direta (membro que a
+  IQ liberou) e o add-on confere de novo que a opção é `direct`. **Com a opção vazia ou `off`, nada mudou**: o add-on recusa o pedido e
+  não executa nada.
+- Como funciona: o centro manda uma tarefa nova, `text_turn`, que leva só um código de uso único (`origin`), **nunca o texto** da
+  mensagem. O add-on abre um pedido igual ao da voz (`voice-turn`, contrato 3) com esse código, o fuso, a cidade e os aparelhos expostos
+  ao assistente, sem o assistente local, sem cômodo e sem nome. O centro tem o texto; o add-on confere cada ação como na voz e responde a
+  tarefa só com o resultado. A resposta ao membro nunca passa pela casa. O canal de tarefas **ainda não pode agir** sozinho: a única
+  tarefa nova só abre esse pedido, e só com a opção ligada.
+- Cada pedido por mensagem roda numa linha própria (no máximo 2 ao mesmo tempo): a busca de tarefas nunca espera por ele.
+- O heartbeat diz ao centro a opção `whatsapp_brain`, para a tela da casa mostrar se ela pode agir por mensagem.
+- A aba **Estado** ganha a linha **WhatsApp da família** (opção e números desde o início). O registro guarda só números e códigos:
+  `WhatsApp (whatsapp_brain): <resultado> em <ms>; ...`. Nunca o texto, a resposta, nomes ou estados.
+
 ## 0.3.0
 
 - **A promessa mudou, só com a opção nova `voice_brain` ligada.** Com `voice_brain` em `on` **e** com a chave da casa ligada no centro

@@ -1,11 +1,14 @@
 """python -m iq_edge: the tab (ingress, port 8099), the platform loop (pairing, long-poll, heartbeat, rotation), the Bom dia's
 automatic speech and Home Assistant's event iq_bom_dia (websocket, lote A5) and, only when voice_agent or voice_agent_url is set (or,
-0.3.0, voice_brain is `on`), the voice router's door (port 8098, lote J1b), until the Supervisor stops the container (SIGTERM)."""
+0.3.0, voice_brain is `on`), the voice router's door (port 8098, lote J1b), until the Supervisor stops the container (SIGTERM).
+0.4.0 (lote WC1b): with whatsapp_brain `on` or `direct`, the platform loop runs the center's text turns (the family's WhatsApp) with the
+router's brain, or a brain of its own when the router does not run; it never opens the door by itself."""
 import logging
 import signal
 import threading
 
 from . import briefing, settings, voice_http, web
+from .brain import Brain
 from .center import Center
 from .events import Listener
 from .schedule import Preparer, Scheduler, ha_time_zone
@@ -36,6 +39,12 @@ def main():
         except OSError:  # the port is taken or /data cannot be written: the rest of the add-on works as before, without the router
             router = None
             log.warning('Não consegui abrir o roteador de voz (porta %s).', settings.voice_port())
+    whatsapp = settings.whatsapp_brain()
+    if whatsapp != 'off':  # 0.4.0 (lote WC1b): said at every start, so the log shows the home can act by the family's WhatsApp
+        center.text_brain = router.brain if router is not None else Brain(center)
+        log.info('WhatsApp da família (whatsapp_brain) %s: um membro cadastrado pode fazer a casa agir pela lista fechada (se a chave da '
+                 'casa estiver ligada no centro); %s.', 'direto' if whatsapp == 'direct' else 'ligado',
+                 'portão, garagem e fechadura só para quem a IQ liberou' if whatsapp == 'direct' else 'nunca abre portão, garagem nem fechadura')
     server = web.start(web.App(center, listener, router))
     log.info('IQ Edge %s (%s): aba na porta %s; plataforma %s; %s.', settings.VERSION, settings.arch(), settings.ingress_port(),
              settings.center_url(), 'pareado' if center.paired() else 'aguardando o código de pareamento')

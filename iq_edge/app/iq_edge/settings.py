@@ -21,7 +21,7 @@ The Bom dia's options (lote A5, all optional in config.yaml) become, at start, t
 schedule.py read (BRIEFING_OPTIONS); an option left empty sets nothing (the code's default). The voice router's options (lote J1b,
 0.2.5, VOICE_OPTIONS) work the same way (IQ_VOICE_AGENT, IQ_VOICE_ROUTE, and for an agent by address IQ_VOICE_AGENT_URL, _USER and
 _PASSWORD; 0.2.7: IQ_VOICE_CHAT_AGENT, the agent that only chats; 0.3.0: IQ_VOICE_BRAIN and IQ_VOICE_CITY, the center's brain that may act,
-brain.py); with neither voice_agent nor voice_agent_url set, and voice_brain not `on`, the voice router does not run at all (voice_enabled)."""
+brain.py; 0.4.0: IQ_WHATSAPP_BRAIN, the family's WhatsApp messages that may make the home act, brain.py); with neither voice_agent nor voice_agent_url set, and voice_brain not `on`, the voice router does not run at all (voice_enabled)."""
 import ipaddress
 import json
 import os
@@ -158,10 +158,13 @@ VOICE_OPTIONS = {
     # 0.3.0 (lote V1b): the center's brain answers AND may act in the home (contract v3, brain.py); off unless set to `on`
     'voice_brain': 'IQ_VOICE_BRAIN',
     'voice_city': 'IQ_VOICE_CITY',
+    # 0.4.0 (lote WC1b): a registered member's WhatsApp message may make the home act (a text turn, brain.py); off unless on or direct
+    'whatsapp_brain': 'IQ_WHATSAPP_BRAIN',
 }
 VOICE_AGENT = re.compile(r'conversation\.[a-z0-9_]{1,200}')
 VOICE_MODES = ('on', 'observe', 'off')
 BRAIN_MODES = ('off', 'on')
+WHATSAPP_MODES = ('off', 'on', 'direct')
 MAX_CITY = 80
 AGENT_URL_MAX = 2000
 
@@ -179,13 +182,15 @@ def apply_voice_options():
             continue
         if option != 'voice_agent_password':
             value = value.strip()
-        if option in ('voice_agent', 'voice_chat_agent', 'voice_route', 'voice_brain'):
+        if option in ('voice_agent', 'voice_chat_agent', 'voice_route', 'voice_brain', 'whatsapp_brain'):
             value = value.lower()
         if option in ('voice_agent', 'voice_chat_agent') and not VOICE_AGENT.fullmatch(value):
             continue
         if option == 'voice_route' and value not in VOICE_MODES:
             continue
         if option == 'voice_brain' and value not in BRAIN_MODES:
+            continue
+        if option == 'whatsapp_brain' and value not in WHATSAPP_MODES:
             continue
         if option == 'voice_city':
             value = ' '.join(value.split())[:MAX_CITY]
@@ -270,6 +275,15 @@ def voice_brain_on():
     then to the center's brain (contract v3), which may make the home act through the closed list (brain.py). Empty, `off` or anything
     else = False: the router is exactly what 0.2.7 was, and the add-on executes nothing for the center."""
     return os.getenv('IQ_VOICE_BRAIN', '').strip().lower() == 'on'
+
+
+def whatsapp_brain():
+    """0.4.0 (lote WC1b): the option whatsapp_brain. 'on' = a registered member's WhatsApp message (a `text_turn` job of the center) may
+    make the home act through the closed list, never opening a gate, a garage or a door, nor unlocking; 'direct' = the same, and those
+    too when the center marks the call `direct` (a member the IQ owner allowed). Empty, `off` or anything else = 'off': the add-on refuses
+    every text turn and executes nothing for it. It never turns the voice router on."""
+    value = os.getenv('IQ_WHATSAPP_BRAIN', '').strip().lower()
+    return value if value in ('on', 'direct') else 'off'
 
 
 def voice_city():

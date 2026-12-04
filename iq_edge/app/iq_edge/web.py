@@ -292,6 +292,7 @@ def make_handler(app):
                         + f'<dt>{self.t("Pareado em", "Paired on")}</dt><dd>{_e(str(info.get("paired_at") or "")[:10])}</dd>'
                         + f'<dt>{self.t("Último contato", "Last contact")}</dt><dd>{_e(_ago(info["last_contact"], self.pt()) if info.get("last_contact") else "—")}</dd>'
                         + self.bom_dia_rows(info)
+                        + self.whatsapp_row()
                         + f'<dt>{self.t("Plataforma", "Platform")}</dt><dd>{_e(info["center"])}</dd>'
                         + f'<dt>{self.t("Versão", "Version")}</dt><dd>{_e(info["version"])} · {_e(info["arch"])}</dd></dl>'
                         + f'<div class="actions"><a class="button" href="{_e(self.base())}/bom-dia">{self.t("Bom dia →", "Good morning →")}</a>'
@@ -338,6 +339,23 @@ def make_handler(app):
                     state, ('sem conexão com o Home Assistant', 'no connection to Home Assistant'))
                 rows += f'<dt>{self.t("Evento iq_bom_dia", "Event iq_bom_dia")}</dt><dd>{_e(self.t(*heard))}</dd>'
             return rows
+
+        def whatsapp_row(self):
+            """0.4.0 (lote WC1b): the option whatsapp_brain and, when on, the text turns since the start (codes and numbers only)."""
+            mode = settings.whatsapp_brain()
+            state = {'off': ('desligado (opção whatsapp_brain)', 'off (option whatsapp_brain)'),
+                     'on': ('ligado: a casa age por mensagem, sem abrir portão, garagem nem fechadura',
+                            'on: the home acts by message, never opening a gate, a garage or a lock'),
+                     'direct': ('direto: portão, garagem e fechadura também, só para quem a IQ liberou',
+                                'direct: gate, garage and lock too, only for members IQ allowed')}[mode]
+            text = self.t(*state)
+            brain = getattr(app.center, 'text_brain', None)
+            if mode != 'off' and brain is not None:
+                numbers = brain.stats()
+                text += self.t(f' · {numbers["text"]} pedido(s) desde o início', f' · {numbers["text"]} request(s) since the start')
+                if numbers['text_last']:
+                    text += self.t(f' · último: {numbers["text_last"]}', f' · last: {numbers["text_last"]}')
+            return f'<dt>{self.t("WhatsApp da família", "Family WhatsApp")}</dt><dd>{_e(text)}</dd>'
 
         def pair(self, form):
             ok, reason = app.center.pair((form.get('code') or [''])[0])

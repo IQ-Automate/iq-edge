@@ -43,7 +43,15 @@ The path of one request (handle):
 
 Records: numbers and codes only (outcome, times, counts, refusal reasons). The words, the speech, the entity names and states of a turn
 are never logged, counted or kept; the only things kept after a turn are the conversation ids (the local assistant's, as in 0.2.7) and,
-for 30 s, the held calls' keys (service and entity ids) of a confirmation."""
+for 30 s, the held calls' keys (service and entity ids) of a confirmation.
+
+0.4.0 (lote WC1b): a TEXT TURN, only with the option whatsapp_brain `on` or `direct` (settings.whatsapp_brain; empty = off: the job is
+refused and nothing runs). A registered member of this home wrote to the IQ business WhatsApp; the center sends a job `text_turn` with a
+one-time `origin` (never the words). text_turn opens a voice-turn with {origin, direct, time_zone, city, entities}: no words, no local
+assistant, no room, no speaker; the entities are Home Assistant's expose list for the `conversation` assistant. The calls are checked as in
+voice (guard 2 the same), with one difference for guard 3: a sensitive call runs only when it comes marked `direct` AND this option is
+`direct` (the center marks it only for a member the IQ owner allowed); never by a confirmation, and with `on` never at all. The job's answer
+is {"ok": true, "data": {"outcome"}}: the reply to the member never comes to the home. center.py runs each text turn in its own thread."""
 import hashlib
 import json
 import logging
@@ -77,6 +85,7 @@ MAX_ACT_IDS = 30
 MAX_STATE_IDS = 10
 MAX_PENDING = 3
 MAX_SPEECH = 2000
+TEXT_SECONDS = 50.0  # 0.4.0: a whole text turn (the center waits 60 s for the job's answer)
 CUT_STRING, CUT_LIST = 255, 50
 
 # Guard 2: the closed list, the SAME as the center's (business/voice_turn.py ALLOWED; docs/EDGE_CONTRACT.md "A lista fechada"). {domain:
@@ -143,6 +152,7 @@ CONVERSATION = re.compile(r'[A-Za-z0-9_.:-]{1,128}')
 LANGUAGE = re.compile(r'[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8}){0,3}')
 TIME_ZONE = re.compile(r'[A-Za-z_]{1,30}(?:/[A-Za-z0-9_+-]{1,30}){0,2}')
 TURN_ID = re.compile(r'[0-9a-f]{32}')
+ORIGIN = re.compile(r'[0-9a-f]{32}')  # 0.4.0: the one-time origin of a text turn
 CALL_ID = re.compile(r'[A-Za-z0-9_-]{1,16}')
 SERVICE_PATH = re.compile(r'/api/services/[a-z_]{1,40}/[a-z_]{1,40}')
 CALL_KEYS = {'act': {'id', 'tool', 'service', 'entity_ids', 'data', 'confirmed'}, 'run_scene': {'id', 'tool', 'entity_id', 'confirmed'},
@@ -359,20 +369,29 @@ class Brain:
         self.pending = None  # the held calls of the last `confirm`: {conversation, keys, entities, expires}; one slot, like the center
         self.areas = (0.0, {})  # (expires, {area_id: name})
         self.zone = (0.0, '')
-        self.counts = dict.fromkeys(('local', 'turns', 'executed', 'refused', 'failed', 'turn_ms'), 0)
+        self.counts = dict.fromkeys(('local', 'turns', 'executed', 'refused', 'failed', 'turn_ms', 'text', 'text_failed'), 0)
         self.outcomes, self.refusals = Counter(), Counter()
-        self.last = ''
+        self.last, self.text_last = '', ''
 
     # ---- the tab's numbers and the log line (codes and numbers only) ----
 
     def stats(self):
         with self.lock:
-            out = dict(self.counts, outcomes=dict(self.outcomes), refusals=dict(self.refusals), last=self.last)
+            out = dict(self.counts, outcomes=dict(self.outcomes), refusals=dict(self.refusals), last=self.last, text_last=self.text_last)
         out['avg_ms'] = round(out['turn_ms'] / out['turns']) if out['turns'] else None
         return out
 
-    def _record(self, code, started, trips=0, executed=0, refused=0, turn=False):
+    def _record(self, code, started, trips=0, executed=0, refused=0, turn=False, channel='voice'):
         ms = max(0, round((self.clock() - started) * 1000))
+        if channel == 'text':  # 0.4.0: a text turn (the family's WhatsApp): its own numbers and its own log line
+            with self.lock:
+                self.text_last = code
+                self.counts['text'] += 1
+                if code.startswith('error:'):
+                    self.counts['text_failed'] += 1
+            logger.info('WhatsApp (whatsapp_brain): %s em %d ms; %d ida(s) e volta(s) ao centro, %d chamada(s) feita(s), %d recusada(s).',
+                        code, ms, trips, executed, refused)
+            return
         with self.lock:
             self.last = code
             self.outcomes[code] += 1
@@ -573,6 +592,18 @@ class Brain:
                            ('time_zone', self._time_zone()), ('city', _short(settings.voice_city(), 80))):
             if value:
                 body[key] = value
+        return self._with_entities(body, entities)
+
+    def _text_body(self, origin, direct, entities):
+        """0.4.0: the start of a text turn: the origin and this option's `direct`, never words, a room or a speaker."""
+        body = {'origin': origin, 'direct': direct}
+        for key, value in (('time_zone', self._time_zone()), ('city', _short(settings.voice_city(), 80))):
+            if value:
+                body[key] = value
+        return self._with_entities(body, entities)
+
+    @staticmethod
+    def _with_entities(body, entities):
         rows = [{k: v for k, v in (('id', e['id']), ('name', e['name']), ('area', e['area']), ('state', e['state']),
                                    ('attrs', e['attrs'])) if v is not None and v != {}} for e in entities.values()]
         body['entities'] = rows
@@ -622,12 +653,47 @@ class Brain:
         self._record(outcome, started, turn=True, **tally)
         return speech
 
+    # ---- 0.4.0 (lote WC1b): a text turn, for a `text_turn` job of the center (a member's WhatsApp message) ----
+
+    def text_turn(self, request):
+        """The job's result: {"ok": true, "status": 200, "data": {"outcome"}}, or {"ok": false, "error": refused | invalid | error, "detail":
+        a short code}. With the option off nothing runs. The words never come here (the center opens the turn from the origin) and the
+        reply never comes back (the center sends it to the member)."""
+        mode = settings.whatsapp_brain()
+        if mode == 'off':
+            return {'ok': False, 'error': 'refused', 'detail': 'whatsapp_brain off'}
+        origin = request.get('origin') if isinstance(request, dict) else None
+        if not isinstance(origin, str) or not ORIGIN.fullmatch(origin):
+            return {'ok': False, 'error': 'invalid', 'detail': 'origin'}
+        started, direct = self.clock(), mode == 'direct'
+        entities = self._records(self._listed({}) or [], self._states())  # Home Assistant's expose list (no integration request here)
+        body, sent = self._text_body(origin, direct, entities)
+        entities = {ident: entities[ident] for ident in sent}
+        deadline = started + TEXT_SECONDS
+        tally = {'trips': 0, 'executed': 0, 'refused': 0}
+        try:
+            answer = self.center.voice_turn(body, deadline - self.clock())
+            for _ in range(MAX_TRIPS):
+                if answer['status'] == 'done':
+                    outcome = answer.get('outcome') if answer.get('outcome') in OUTCOMES else 'other'
+                    self._record(outcome, started, turn=True, channel='text', **tally)
+                    return {'ok': True, 'status': 200, 'data': {'outcome': outcome}}
+                results = self.run_calls(answer, entities, None, None, tally, channel='text', direct=direct)
+                tally['trips'] += 1
+                answer = self.center.voice_turn({'turn_id': answer['turn_id'], 'results': results}, deadline - self.clock())
+            raise NoTurn('trips')
+        except NoTurn as error:
+            reason = str(error.reason)[:40]
+            self._record('error:' + reason, started, turn=True, channel='text', **tally)
+            return {'ok': False, 'error': 'error', 'detail': reason}
+
     # ---- guards 2 and 3, then Home Assistant ----
 
-    def run_calls(self, answer, entities, held, conversation, tally=None):
+    def run_calls(self, answer, entities, held, conversation, tally=None, channel='voice', direct=False):
         """The results of one `calls` answer, in the contract's shape, one per call. Every call is checked (check_call) and the fresh
         exposure read once for the batch BEFORE any call runs; a refused call is {"ok": false, "error": "refused"} and nothing is called
-        for it. A malformed answer (no turn id, no calls, more than 10, ids missing or repeated) raises NoTurn: nothing runs."""
+        for it. A malformed answer (no turn id, no calls, more than 10, ids missing or repeated) raises NoTurn: nothing runs. 0.4.0:
+        `channel` 'text' = a text turn (`direct` = this option was `direct` when the turn started)."""
         tally = tally if tally is not None else {'trips': 0, 'executed': 0, 'refused': 0}
         calls = answer.get('calls')
         if not TURN_ID.fullmatch(str(answer.get('turn_id'))) or not isinstance(calls, list) or not 1 <= len(calls) <= MAX_CALLS:
@@ -636,7 +702,7 @@ class Brain:
         if any(not isinstance(i, str) or not CALL_ID.fullmatch(i) for i in ids) or len(set(ids)) != len(ids):
             raise NoTurn('bad_response')
         received = self.clock()
-        plans = [self.check_call(call, entities, held, conversation) for call in calls]
+        plans = [self.check_call(call, entities, held, conversation, channel, direct) for call in calls]
         wanted = {ident for plan in plans if isinstance(plan, Plan) for ident in plan.ids}
         if wanted:
             exposed = self.exposed_now()
@@ -663,13 +729,18 @@ class Brain:
             results.append(dict({'id': ident}, **result))
         return results
 
-    def check_call(self, call, entities, held, conversation):
+    def check_call(self, call, entities, held, conversation, channel='voice', direct=False):
         """A Plan when the call may run, else the reason it is refused (a short code). `entities` = this turn's list; `held` = the
-        confirmation this turn may release (or None). A sensitive call that matches is taken out of `held`: it runs once."""
-        if not settings.voice_brain_on():
+        confirmation this turn may release (or None). A sensitive call that matches is taken out of `held`: it runs once. 0.4.0, a text
+        turn (`channel` 'text'): the option whatsapp_brain instead of voice_brain, and a sensitive call only marked `direct` with the
+        option `direct` (now and when the turn started); never by a confirmation."""
+        text = channel == 'text'
+        if (settings.whatsapp_brain() == 'off') if text else not settings.voice_brain_on():
             return 'off'  # with the option off the add-on executes nothing, whatever the center says
         tool = call.get('tool')
-        if tool not in CALL_KEYS or set(call) - CALL_KEYS[tool] or not isinstance(call.get('confirmed', False), bool):
+        keys = CALL_KEYS.get(tool, set()) | ({'direct'} if text else set())
+        if tool not in CALL_KEYS or set(call) - keys or not isinstance(call.get('confirmed', False), bool) \
+                or not isinstance(call.get('direct', False), bool):
             return 'bad_call'
         if tool == 'get_state':
             ids = call.get('entity_ids')
@@ -704,6 +775,10 @@ class Brain:
                 return 'bad_data'
             plan = Plan('service', domain, name, list(ids), clean)
         if any(is_sensitive(plan.domain, plan.service, entities[i], plan.data) for i in plan.ids):
+            if text:  # the same rule as the voice's, decided without a question
+                if call.get('direct') is not True or not direct or settings.whatsapp_brain() != 'direct':
+                    return 'not_direct'
+                return plan
             key = call_key(call)
             if call.get('confirmed') is not True or not held or held['conversation'] != conversation or key not in held['keys'] \
                     or not set(plan.ids) <= held['entities']:
