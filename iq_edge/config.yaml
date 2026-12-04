@@ -1,5 +1,5 @@
 name: IQ Edge
-version: "0.4.1"
+version: "0.5.0"
 slug: iq_edge
 description: Conecta esta casa à plataforma IQ Autom8 (pareamento por código), traz o Bom dia editável na aba IQ e um roteador da voz do assistente.
 url: https://github.com/IQ-Automate/iq-edge
@@ -19,6 +19,9 @@ homeassistant_api: true
 # can play it again without asking the voice engine for it.
 map:
   - media:rw
+# 0.5.0: automations_panel (optional, off when empty): `on` = an ADMIN of this Home Assistant can ask for automations by text or voice on
+# the home dashboard card (page "Automações"); the IQ center drafts them and nothing changes in the home before he approves. The center's
+# switch for the home must be on as well. The card calls this add-on through ingress (/painel/v1); no new port.
 # 0.4.1: no new option. The IQ tab's Estado page gets "WhatsApp age em": a family member with several places picks where his WhatsApp
 # messages act (only when whatsapp_brain is on or direct; he is found by his Home Assistant name).
 # 0.4.0: whatsapp_brain (optional, off when empty): `on` = a registered member of this home writing to the IQ business WhatsApp can make the
@@ -63,3 +66,4 @@ schema:
   voice_brain: list(off|on)?
   voice_city: str(0,80)?
   whatsapp_brain: list(off|on|direct)?
+  automations_panel: list(off|on)?

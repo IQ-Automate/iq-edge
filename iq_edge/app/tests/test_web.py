@@ -54,8 +54,10 @@ class OnlyTheSupervisorTests(WebCase):
     peers = '172.30.32.2'
 
     def test_any_other_address_is_refused(self):
-        for method, path in (('GET', '/'), ('GET', '/bom-dia'), ('GET', '/style.css'), ('POST', '/parear')):
-            self.assertEqual(self.call(method, path, {} if method == 'POST' else None)[0], 403)
+        for method, path in (('GET', '/'), ('GET', '/bom-dia'), ('GET', '/style.css'), ('POST', '/parear'),
+                             ('GET', '/painel/v1/state'), ('GET', '/painel/v1/list'), ('POST', '/painel/v1/draft'), ('POST', '/painel/v1/act')):
+            with mock.patch.dict(os.environ, {'IQ_AUTOMATIONS_PANEL': 'on'}):  # 0.5.0: the card's calls too, even with the option on
+                self.assertEqual(self.call(method, path, {} if method == 'POST' else None)[0], 403, path)
 
 
 class StatusTests(WebCase):
@@ -131,6 +133,25 @@ class StatusTests(WebCase):
         os.environ['IQ_WHATSAPP_BRAIN'] = 'direct'
         html = self.call('GET', '/', headers={'Accept-Language': 'en'})[1]
         self.assertIn('<dt>Family WhatsApp</dt><dd>direct: gate, garage and lock too, only for members IQ allowed · 3 request(s) since the start', html)
+
+
+    def test_the_automations_panel_line(self):
+        """0.5.0 (lote AU3): the option automations_panel in one line of the Estado page; the panel's own calls answer JSON."""
+        self.edge.pair('123456')
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop('IQ_AUTOMATIONS_PANEL', None)
+        self.assertIn('<dt>Automações pelo painel</dt><dd>desligado (opção automations_panel)</dd>', self.call('GET', '/')[1])
+        status, text, answer = self.call('GET', '/painel/v1/state')
+        self.assertEqual((status, answer.getheader('Content-Type')), (200, 'application/json; charset=utf-8'))
+        self.assertIn('"why": "off"', text)
+        os.environ['IQ_AUTOMATIONS_PANEL'] = 'on'
+        self.assertIn('<dd>ligado: administradores do Home Assistant criam automações pelo painel da casa (a chave da casa no centro também '
+                      'precisa estar ligada)</dd>', self.call('GET', '/')[1])
+        self.assertIn('<dt>Automations from the dashboard</dt><dd>on: Home Assistant administrators', self.call('GET', '/', headers={'Accept-Language': 'en'})[1])
+        self.assertEqual(self.call('POST', '/painel/v1/draft', {'text': 'x'})[0], 401)  # a form body is no panel call: no X-IQ-Csrf
+        self.assertEqual(self.call('GET', '/painel/v1/nada')[0], 404)
 
 
 class FamilyPlaceTests(WebCase):

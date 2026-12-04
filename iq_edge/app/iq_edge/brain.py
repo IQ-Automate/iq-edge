@@ -325,11 +325,11 @@ def _with_question(speech):
     return (speech[:-1] if speech.endswith(('.', '!')) else speech) + '?'
 
 
-def ws_command(message, timeout=WS_TIMEOUT):
-    """One READ command (WS_READS) on Home Assistant's websocket API, through the Supervisor with the add-on's token -> its result. Any
-    failure raises (the caller treats it as "could not verify")."""
+def ws_command(message, timeout=WS_TIMEOUT, reads=WS_READS):
+    """One READ command (WS_READS, or the caller's own list of reads: 0.5.0, panel.PANEL_READS) on Home Assistant's websocket API, through
+    the Supervisor with the add-on's token -> its result. Any failure raises (the caller treats it as "could not verify")."""
     from .events import WebSocket, WebSocketError, ws_url  # (the Bom dia's listener module: imported only when the brain needs it)
-    if message.get('type') not in WS_READS:
+    if message.get('type') not in reads:
         raise ValueError('not a read')
     ws = WebSocket(ws_url(), timeout=timeout)
     try:

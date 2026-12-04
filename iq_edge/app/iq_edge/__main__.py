@@ -2,7 +2,8 @@
 automatic speech and Home Assistant's event iq_bom_dia (websocket, lote A5) and, only when voice_agent or voice_agent_url is set (or,
 0.3.0, voice_brain is `on`), the voice router's door (port 8098, lote J1b), until the Supervisor stops the container (SIGTERM).
 0.4.0 (lote WC1b): with whatsapp_brain `on` or `direct`, the platform loop runs the center's text turns (the family's WhatsApp) with the
-router's brain, or a brain of its own when the router does not run; it never opens the door by itself."""
+router's brain, or a brain of its own when the router does not run; it never opens the door by itself.
+0.5.0 (lote AU3): with automations_panel `on`, the tab also answers the dashboard card's /painel/v1 calls (panel.py); said at every start."""
 import logging
 import signal
 import threading
@@ -24,6 +25,10 @@ def main():
     applied = settings.apply_voice_options()  # the voice router's (voice_agent, voice_route, voice_agent_url...) -> IQ_VOICE_*
     if applied:
         log.info('Opções do roteador de voz: %s.', ', '.join(applied))  # (only the names: voice_chat_agent is there when it is set)
+    settings.apply_panel_options()  # 0.5.0: automations_panel -> IQ_AUTOMATIONS_PANEL
+    if settings.automations_panel() == 'on':
+        log.info('Automações pelo painel (automations_panel) ligadas: um administrador do Home Assistant pode pedir automações pelo painel '
+                 'da casa; nada muda na casa antes de ele aprovar (se a chave da casa estiver ligada no centro).')
     center = Center()
     briefing.usar_centro(center)  # the Bom dia's text by the center's AI (lote A5); the rule text when not paired
     scheduler = Scheduler(zone_name=lambda: center.time_zone or ha_time_zone(), preparer=Preparer())  # + the Bom dia prepared ahead

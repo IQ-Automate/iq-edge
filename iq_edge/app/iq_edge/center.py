@@ -11,6 +11,10 @@ assistant (brain.text_turn), only with the option whatsapp_brain on or direct (o
 MAX_TEXT_JOBS at once) so the poll loop never waits for it; the heartbeat says the option to the center.
 Since 0.4.1 (lote WC2) the tab's "WhatsApp age em" reads the members of this home who have several places (family-places) and sets where
 one member's messages act (family-place-set): one try each, a few seconds, any failure = a plain line in the tab, nothing assumed saved.
+Since 0.5.0 (lote AU3) the dashboard card's automations (panel.py) call automation-state, -draft, -draft-get, -act and -list (panel_call):
+one try each, from the tab server's request threads with a session of their own. approve, undo and delete make the center wait on `ha`
+jobs of this same home, so panel_call never holds the loop's lock or session: the loop (its own thread) keeps polling and running them.
+The heartbeat says the option automations_panel.
 
 The credential (32 random bytes from the center, delivered once) lives only in /data/edge.json (mode 600) and in the Authorization
 header of each call; never in a log, the tab or an answer. A code the center refused is never sent again by itself (it would spend
@@ -58,6 +62,10 @@ MAX_TEXT_JOBS = 2  # 0.4.0: text turns at once (each in its own thread); one mor
 FAMILY_TIMEOUT = (3.0, 6.0)  # 0.4.1: seconds to connect, to wait for the answer; the tab is waiting while the page is drawn
 FAMILY_CODES = ('invalid', 'member', 'place')  # the center's refusals of family-place-set (422); anything else is read as `unknown`
 MAX_FAMILY = 20  # members and places read from the center
+# 0.5.0 (lote AU3): the dashboard card's automations (panel.py), one edge route per /painel/v1 call
+PANEL_ROUTES = ('automation-state', 'automation-draft', 'automation-draft-get', 'automation-act', 'automation-list')
+PANEL_TIMEOUT = (3.0, 8.0)  # seconds to connect, to wait for the answer: the center answers these at once (the card waits 20 s per call)
+PANEL_ACT_TIMEOUT = (3.0, 75.0)  # automation-act: approve, undo, delete (and a rename of one that is on) wait on this home's `ha` jobs
 logger = logging.getLogger('iq_edge.center')
 
 
@@ -145,6 +153,8 @@ class Center:
         self.text_session.trust_env = False
         self.family_session = requests.Session()  # 0.4.1: the tab's "WhatsApp age em", called from the tab's threads
         self.family_session.trust_env = False
+        self.panel_session = requests.Session()  # 0.5.0: the dashboard's automations, from the tab's request threads (never the loop's)
+        self.panel_session.trust_env = False
         self.text_brain = None  # 0.4.0: the Brain that runs a text turn (__main__ sets it when whatsapp_brain is on or direct)
         self.text_jobs = 0
         self._local = threading.local()  # a preview job's deadline (the center gives up on it after that)
@@ -596,6 +606,28 @@ class Center:
         code = data.get('error') if status == 422 and isinstance(data, dict) else ''
         return (code if code in FAMILY_CODES else 'unknown'), None
 
+    # ---- 0.5.0: the dashboard card's automations (panel.py) ----
+
+    def panel_call(self, route, body, timeout=PANEL_TIMEOUT):
+        """POST one of PANEL_ROUTES → (status, data): the HTTP status and the JSON answer, or a code instead of the status when there is no
+        answer: 'unpaired', 'timeout', 'offline' (a 401 comes back as 401: the poll loop decides whether to forget the credential). One try.
+        THREADS: called from the tab server's request threads (web.Server, a thread per request), with panel_session, never the loop's
+        session nor self.lock: while an approve, undo or delete waits here (the center holds its answer until this home's `ha` jobs ran),
+        Center.run keeps polling and running those jobs in its own thread. Nothing of the body (the words of a request) is logged."""
+        if route not in PANEL_ROUTES:
+            raise ValueError('route')
+        if not self.paired():
+            return 'unpaired', None
+        try:
+            status, data, _ = self._request('POST', route, body, timeout=timeout, session=self.panel_session)
+        except Revoked:
+            return 401, None
+        except requests.Timeout:
+            return 'timeout', None
+        except requests.RequestException:
+            return 'offline', None
+        return status, data
+
     # ---- heartbeat, rotation, the client's Bom dia, unpair ----
 
     def heartbeat(self):
@@ -603,7 +635,8 @@ class Center:
         if time_zone:
             self.time_zone = time_zone
         body = {'ha_version': version, 'addon_version': settings.VERSION, 'health': health,
-                'whatsapp_brain': settings.whatsapp_brain()}  # 0.4.0: the center checks it before it sends a text turn
+                'whatsapp_brain': settings.whatsapp_brain(),  # 0.4.0: the center checks it before it sends a text turn
+                'automations_panel': settings.automations_panel()}  # 0.5.0: the center checks it before the dashboard's automations
         if programs:
             body['programs'] = programs
         status, _, _ = self._request('POST', 'heartbeat', body)

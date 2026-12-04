@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.5.0
+
+- **Automações pelo painel, só com a opção nova `automations_panel` ligada.** Com `automations_panel` em `on` **e** com a chave da casa
+  ligada no centro (ela vem desligada), um **administrador** do Home Assistant pede uma automação por texto ou voz no cartão do painel da
+  casa (página **Automações**). O centro escreve a proposta em frases simples; **nada muda na casa antes de ele tocar em "Aprovar e
+  ligar"**, e toda mudança tem backup e desfazer no centro. **Com a opção vazia ou `off`, nada mudou**: o add-on responde a essas chamadas
+  só com "desligado" e não pergunta nada ao Home Assistant nem ao centro.
+- O add-on é a ponte entre o cartão e o centro. O cartão chama o add-on pelo ingress do Home Assistant (`/painel/v1`, na mesma origem, com
+  a sessão de quem está logado; **sem porta nova**). Cada chamada vira **uma** rota do centro, no contrato 2: `state` →
+  `automation-state`, `draft` → `automation-draft`, `draft?id=` → `automation-draft-get`, `act` → `automation-act`, `list` →
+  `automation-list`. As recusas do centro chegam ao cartão com o código e a frase dele; um centro mais antigo (sem as rotas) ou sem
+  resposta vira uma frase simples (`center`).
+- **Só administrador.** O add-on só aceita a chamada do proxy de ingress do Supervisor, com a opção ligada e quando o usuário do Home
+  Assistant é administrador: ele pergunta ao próprio Home Assistant (websocket `config/auth/list`: dono ou grupo de administradores,
+  ativo, que não seja usuário do sistema) e guarda a resposta por 1 minuto. **Se não der para conferir, recusa.** Todo `POST` leva o
+  token anti-CSRF que `state` entrega (cabeçalho `X-IQ-Csrf`, ligado ao usuário do Home Assistant); token errado = 401, e o cartão abre
+  outra sessão e tenta de novo uma vez.
+- **Validação na casa.** Antes de a proposta aparecer, o add-on roda o `validate_config` do próprio Home Assistant (websocket) nos
+  gatilhos, condições e ações da proposta e da sugestão, e manda o resultado ao centro. A sugestão recusada some; a proposta recusada vira
+  uma frase de falha. Se o Home Assistant não responder agora, o cartão continua esperando e o add-on tenta na próxima pergunta.
+- O add-on preenche o `entity_id` da automação (`automation.…`) pelos estados do Home Assistant, para o cartão mostrar a chave e o
+  "Testar agora". Aprovar, desfazer e excluir esperam o centro gravar na casa pelas tarefas de sempre (backup, escrita, leitura de
+  volta): a chamada do painel roda numa linha própria do servidor da aba, e a busca de tarefas continua na linha dela, sem esperar.
+- O heartbeat diz ao centro a opção `automations_panel`. A aba **Estado** ganha a linha **Automações pelo painel**. As palavras do pedido
+  passam pelo add-on só na memória, durante a chamada: nunca vão ao registro nem a arquivo. O registro guarda só códigos.
+
 ## 0.4.1
 
 - **"WhatsApp age em", na aba Estado.** Um membro da família que tem **mais de um lugar** (mais de uma casa) escolhe aqui em que casa os

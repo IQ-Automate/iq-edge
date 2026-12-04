@@ -190,6 +190,12 @@ class FakeCenter(_Server):
         # [{id, name}], current}]; None = an older center, which answers 404 `route`); every body of the set kept in `family_sets`; a
         # (status, JSON) in `family_read_fail` or `family_set_fail` is answered instead; `family_delay` seconds before answering
         self.family, self.family_sets, self.family_read_fail, self.family_set_fail, self.family_delay = None, [], None, None, 0
+        # 0.5.0 (lote AU3): the dashboard's automations. `panel_answers` maps a route (automation-state, -draft, -draft-get, -act, -list) to
+        # (status, JSON) or to a function of the body returning that; a route not in it answers 404 `route` (an older center). Every call
+        # is kept in `panel_calls` as (route, body). `poll_hold` > 0: GET jobs waits up to that many seconds for a job (a real long-poll:
+        # queue() wakes it), so a test can run the add-on's own loop without it spinning.
+        self.panel_answers, self.panel_calls, self.poll_hold = {}, [], 0
+        self.jobs_changed = threading.Condition()
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -228,9 +234,11 @@ class FakeCenter(_Server):
                 if not self.authorized():
                     return self.answer(401, {'error': 'unauthorized'})
                 if method == 'GET' and path == 'jobs':
-                    if fake.jobs:
-                        return self.answer(200, fake.jobs.pop(0))
-                    return self.answer(204)
+                    with fake.jobs_changed:
+                        if not fake.jobs and fake.poll_hold:
+                            fake.jobs_changed.wait_for(lambda: fake.jobs, fake.poll_hold)
+                        job = fake.jobs.pop(0) if fake.jobs else None
+                    return self.answer(200, job) if job else self.answer(204)
                 match = re.fullmatch(r'jobs/([\w-]+)/result', path)
                 if match:
                     fake.results[match[1]] = data
@@ -333,6 +341,13 @@ class FakeCenter(_Server):
                         return self.answer(200, {'ok': True, 'current': place})
                     except OSError:
                         return None
+                if method == 'POST' and path in fake.panel_answers:  # 0.5.0 (lote AU3)
+                    fake.panel_calls.append((path, data))
+                    given = fake.panel_answers[path]
+                    try:  # a slow answer: the add-on may have given up and closed the connection already
+                        return self.answer(*(given(data) if callable(given) else given))
+                    except OSError:
+                        return None
                 return self.answer(404, {'error': 'route'})
 
             def do_GET(self):
@@ -344,7 +359,9 @@ class FakeCenter(_Server):
         self.start(Handler)
 
     def queue(self, kind, request, job_id='0f0f0f0f-0000-4000-8000-000000000001', deadline='2099-01-01T00:00:00+00:00'):
-        self.jobs.append({'id': job_id, 'kind': kind, 'request': request, 'deadline': deadline, 'contract': 2})
+        with self.jobs_changed:
+            self.jobs.append({'id': job_id, 'kind': kind, 'request': request, 'deadline': deadline, 'contract': 2})
+            self.jobs_changed.notify_all()
         return job_id
 
 

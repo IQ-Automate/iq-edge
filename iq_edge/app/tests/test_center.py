@@ -193,6 +193,48 @@ class TextJobTests(PairedCase):
         self.assertEqual(self.edge.text_jobs, 0)
 
 
+class PanelCallTests(PairedCase):
+    """0.5.0 (lote AU3): Center.panel_call (the dashboard's automations): one try with a session of its own, the status and the answer as
+    they came, a code when there is no answer, a 401 never forgets the credential here; the heartbeat says the option automations_panel."""
+
+    def test_the_status_and_answer_or_a_code(self):
+        self.center.panel_answers['automation-state'] = (200, {'ok': True, 'on': False, 'why': 'off', 'reason': 'off'})
+        self.assertEqual(self.edge.panel_call('automation-state', {}), (200, {'ok': True, 'on': False, 'why': 'off', 'reason': 'off'}))
+        self.assertEqual(self.center.panel_calls, [('automation-state', {})])
+        self.assertEqual(self.edge.panel_call('automation-list', {}), (404, {'error': 'route'}))  # an older center
+        with self.assertRaises(ValueError):
+            self.edge.panel_call('heartbeat', {})  # only the five routes
+        self.center.revoked = True
+        self.assertEqual(self.edge.panel_call('automation-state', {})[0], 401)
+        self.assertTrue(self.edge.paired())  # the poll loop decides, not this call
+        self.center.revoked = False
+        self.center.stop()
+        self.assertEqual(self.edge.panel_call('automation-state', {}), ('offline', None))
+        self.edge.forget()
+        self.assertEqual(self.edge.panel_call('automation-state', {}), ('unpaired', None))
+
+    def test_a_slow_center_is_a_timeout_and_the_sessions_are_its_own(self):
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        self.center.panel_answers['automation-act'] = lambda body: (gate.wait(5), (200, {'ok': True}))[1]
+        self.assertEqual(self.edge.panel_call('automation-act', {'id': 'x', 'action': 'approve'}, timeout=(1.0, 0.3)), ('timeout', None))
+        gate.set()
+        self.assertIsNot(self.edge.panel_session, self.edge.session)
+        self.assertGreaterEqual(center_module.PANEL_ACT_TIMEOUT[1], 60)  # approve, undo and delete wait on this home's jobs (about a minute)
+
+    def test_the_heartbeat_says_the_option(self):
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        for value, said in ((None, 'off'), ('on', 'on'), ('ON', 'on'), ('', 'off'), ('off', 'off'), ('yes', 'off')):
+            if value is None:
+                os.environ.pop('IQ_AUTOMATIONS_PANEL', None)
+            else:
+                os.environ['IQ_AUTOMATIONS_PANEL'] = value
+            self.edge.heartbeat()
+            self.assertEqual(self.center.heartbeats[-1]['automations_panel'], said, value)
+
+
 class FamilyPlaceTests(PairedCase):
     """0.4.1 (lote WC2): the two calls of the tab's "WhatsApp age em": one try each, any failure is None / a code, a malformed answer is never
     used, and a 401 here does not make the add-on forget its credential (the poll loop decides that)."""
