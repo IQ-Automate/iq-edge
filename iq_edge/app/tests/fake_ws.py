@@ -127,7 +127,9 @@ class FakeWebSocketHA:
                     conn.send_json({'id': message['id'], 'type': 'pong'})
                 elif 'id' in message and message.get('type') != 'ping':
                     found = message.get('type') in self.results
-                    conn.send_json({'id': message['id'], 'type': 'result', 'success': found, 'result': self.results.get(message.get('type'))})
+                    result = self.results.get(message.get('type'))
+                    result = result(message) if callable(result) else result  # 0.5.0: an answer that depends on the message (validate_config)
+                    conn.send_json({'id': message['id'], 'type': 'result', 'success': found, 'result': result})
         except (OSError, ConnectionError, ValueError, IndexError):
             try:
                 sock.close()

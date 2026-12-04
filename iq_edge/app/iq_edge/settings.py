@@ -21,7 +21,9 @@ The Bom dia's options (lote A5, all optional in config.yaml) become, at start, t
 schedule.py read (BRIEFING_OPTIONS); an option left empty sets nothing (the code's default). The voice router's options (lote J1b,
 0.2.5, VOICE_OPTIONS) work the same way (IQ_VOICE_AGENT, IQ_VOICE_ROUTE, and for an agent by address IQ_VOICE_AGENT_URL, _USER and
 _PASSWORD; 0.2.7: IQ_VOICE_CHAT_AGENT, the agent that only chats; 0.3.0: IQ_VOICE_BRAIN and IQ_VOICE_CITY, the center's brain that may act,
-brain.py; 0.4.0: IQ_WHATSAPP_BRAIN, the family's WhatsApp messages that may make the home act, brain.py); with neither voice_agent nor voice_agent_url set, and voice_brain not `on`, the voice router does not run at all (voice_enabled)."""
+brain.py; 0.4.0: IQ_WHATSAPP_BRAIN, the family's WhatsApp messages that may make the home act, brain.py); with neither voice_agent nor voice_agent_url set, and voice_brain not `on`, the voice router does not run at all (voice_enabled).
+0.5.0 (lote AU3): the option automations_panel becomes IQ_AUTOMATIONS_PANEL (PANEL_OPTIONS, apply_panel_options): `on` opens the dashboard
+card's /painel/v1 calls (panel.py); empty, `off` or anything else = off, and the add-on answers those calls only with "off"."""
 import ipaddress
 import json
 import os
@@ -284,6 +286,30 @@ def whatsapp_brain():
     every text turn and executes nothing for it. It never turns the voice router on."""
     value = os.getenv('IQ_WHATSAPP_BRAIN', '').strip().lower()
     return value if value in ('on', 'direct') else 'off'
+
+
+PANEL_OPTIONS = {'automations_panel': 'IQ_AUTOMATIONS_PANEL'}  # 0.5.0 (lote AU3)
+PANEL_MODES = ('off', 'on')
+
+
+def apply_panel_options():
+    """0.5.0 (lote AU3), at start: the option automations_panel becomes IQ_AUTOMATIONS_PANEL when it is `off` or `on` (any case, spaces
+    ignored); empty or anything else sets nothing (= off). Returns the option names applied (for the log; never a value)."""
+    applied = []
+    for option, variable in PANEL_OPTIONS.items():
+        value = options().get(option)
+        value = value.strip().lower() if isinstance(value, str) else ''
+        if value in PANEL_MODES:
+            os.environ[variable] = value
+            applied.append(option)
+    return applied
+
+
+def automations_panel():
+    """0.5.0 (lote AU3): 'on' only when the option automations_panel is `on`: the dashboard card may call /painel/v1 (an ADMIN of Home
+    Assistant creates automations by text or voice; the center drafts them, nothing changes in the home before he approves). Empty, `off`
+    or anything else = 'off': every /painel/v1 call answers "off" and nothing reaches Home Assistant or the center. The heartbeat says it."""
+    return 'on' if os.getenv('IQ_AUTOMATIONS_PANEL', '').strip().lower() == 'on' else 'off'
 
 
 def voice_city():

@@ -18,6 +18,8 @@ você edita.
   pode fazer a casa agir pela mesma lista fechada. Por mensagem, a casa nunca abre portão, garagem ou porta nem destranca, a não ser
   com `direct` e para o membro que a IQ liberou. Veja **WhatsApp da família**. Desde a 0.4.1, o membro com mais de uma casa também
   escolhe, na aba **Estado**, em que casa as mensagens dele agem (**WhatsApp age em**).
+- **Desde a 0.5.0, só com a opção `automations_panel` ligada:** um administrador do Home Assistant pede automações por texto ou voz no
+  cartão do painel da casa. O centro escreve a proposta; nada muda na casa antes de ele aprovar. Veja **Automações pelo painel**.
 - Fala o Bom dia no alto-falante que você escolher, no horário e nos dias que você escolher, ou quando uma automação do Home
   Assistant dispara o evento `iq_bom_dia`.
 - Pede à plataforma o texto do Bom dia escrito por IA. A chave da IA fica só na plataforma: a casa manda só os dados do resumo
@@ -544,6 +546,65 @@ resultado). **Nunca** o texto da mensagem, a resposta, nomes ou estados.
 3. Reinicie o add-on. Na aba **Estado**, confira a linha **WhatsApp da família**.
 4. Para desligar: escolha `whatsapp_brain` = `off` e reinicie o add-on. Ou peça à IQ para desligar a chave da casa.
 
+## Automações pelo painel (`automations_panel`, 0.5.0)
+
+Um administrador da casa abre a página **Automações** do cartão do painel e escreve (ou fala) o que a casa deve fazer sozinha ("quando a
+porta da frente abrir depois das dez da noite, acende a luz da sala"). O centro IQ monta a proposta em frases simples (quando, se,
+então). A pessoa confere, ajusta se quiser e toca em **Aprovar e ligar**. Só então o centro grava a automação na casa, com backup e
+desfazer. Precisa das duas chaves:
+
+- a opção `automations_panel` do add-on em `on` (vazia ou `off` = desligada); e
+- a chave **Automações pelo painel** desta casa, no centro (só a IQ liga; ela vem desligada e tem um teto de gasto por dia só dela).
+
+**Com a opção vazia ou `off`, nada mudou:** o add-on responde às chamadas do cartão só com "desligado" e não pergunta nada ao Home
+Assistant nem ao centro. A opção não liga o roteador de voz e não abre porta nova.
+
+### Como funciona
+
+1. O cartão acha o add-on pelo Supervisor, abre a sessão de ingress com o usuário que está logado e chama o add-on em `/painel/v1/...`,
+   na mesma origem. Ninguém de fora chega: o add-on só aceita o proxy de ingress do Supervisor.
+2. O add-on confere, nesta ordem: a opção ligada; o token anti-CSRF em todo `POST` (cabeçalho `X-IQ-Csrf`, que a chamada `state`
+   entrega e que vale só para aquele usuário do Home Assistant); e se o usuário é **administrador**. Para isso ele pergunta ao próprio
+   Home Assistant (websocket `config/auth/list`): vale o dono ou quem está no grupo de administradores, ativo, e nunca um usuário do
+   sistema. A resposta fica guardada por 1 minuto. **Se não der para conferir, a resposta é "só administrador"**: nunca libera.
+3. Cada chamada do cartão vira **uma** rota do centro, no contrato 2, com o usuário (id e nome de exibição: o nome vira o autor da
+   proposta no centro):
+
+   | Chamada do cartão | Rota do centro | O add-on |
+   | --- | --- | --- |
+   | `GET state` | `POST automation-state` | acrescenta o token; responde "desligado", "só administrador" ou "central sem resposta" quando não dá para usar |
+   | `POST draft` `{text, base?}` | `POST automation-draft` | repassa (texto de 3 a 600 caracteres) |
+   | `GET draft?id=` | `POST automation-draft-get` | repassa "montando", "pronta" ou "falhou"; valida na casa quando o centro pede (abaixo) |
+   | `POST act` `{id, action, name?}` | `POST automation-act` | repassa (aprovar, descartar, incluir a sugestão, renomear, desfazer, excluir) |
+   | `GET list` | `POST automation-list` | repassa as automações criadas pelo painel, com o `entity_id` de cada uma |
+
+4. **Validação na casa.** Quando a IA termina, o centro pede ao add-on para conferir a proposta (e a sugestão, se houver). O add-on roda o
+   `validate_config` do Home Assistant nos gatilhos, condições e ações de cada uma e manda o resultado ao centro na mesma hora. A proposta
+   só aparece no cartão se o Home Assistant aceitou; a sugestão recusada some. Se o Home Assistant não responder agora, o cartão continua
+   esperando e o add-on tenta de novo na próxima pergunta (o centro desiste de um rascunho parado há 2 minutos).
+5. **Aprovar, desfazer e excluir** gravam na casa pelas tarefas de sempre do centro (backup, escrita pela API de configuração, leitura
+   de volta e reversão). Cada chamada do cartão roda numa linha própria do servidor da aba; a busca de tarefas continua na linha dela, então
+   a casa responde às tarefas enquanto o cartão espera (até cerca de 1 minuto).
+6. O centro não sabe o `entity_id` que o Home Assistant dá à automação. O add-on o acha nos estados da casa (a automação cujo
+   `attributes.id` é o id dela) e preenche, para o cartão mostrar a chave e o **Testar agora**. A chave e o teste são do próprio cartão,
+   com a sessão de quem está logado; o add-on nunca liga nem dispara nada.
+7. Recusas do centro (teto do dia, outro pedido em andamento, mudou na casa, a gravação falhou...) chegam ao cartão com a frase do
+   centro. Um centro mais antigo, sem essas rotas, ou sem resposta vira uma frase simples, e nada muda na casa.
+
+### O que fica registrado
+
+As palavras do pedido passam pelo add-on **só na memória**, durante a chamada (o centro guarda o pedido junto da automação, como o dono
+decidiu). Nada do pedido, da proposta ou do erro do Home Assistant vai ao registro do add-on ou a arquivo: o registro guarda só códigos
+(por exemplo, `a central não respondeu bem a automation-list (http_404)`).
+
+### Ligar as automações pelo painel (passos)
+
+1. Peça à IQ para ligar a chave **Automações pelo painel** desta casa no centro.
+2. Nas opções do add-on, escolha `automations_panel` = `on`.
+3. Reinicie o add-on. Na aba **Estado**, confira a linha **Automações pelo painel**.
+4. Confira que quem vai usar a página é administrador no Home Assistant (**Configurações → Pessoas → Usuários**).
+5. Para desligar: escolha `automations_panel` = `off` e reinicie o add-on. Ou peça à IQ para desligar a chave da casa.
+
 ## Problemas comuns
 
 - **"A plataforma recusou o código"**: o código está errado, venceu ou já foi usado. Peça outro.
@@ -577,6 +638,12 @@ resultado). **Nunca** o texto da mensagem, a resposta, nomes ou estados.
 - **Voz pelo centro: "Ações recusadas pelo add-on" sobe na aba Assistente**: o centro pediu algo que o add-on não aceitou (aparelho
   que não está mais exposto, ação fora da lista ou sem a confirmação). Nada foi feito. Se a aba **Último resultado** mostra
   `error:...`, o centro não respondeu (o código diz o motivo, por exemplo `error:offline` ou `error:rate`).
+- **Automações pelo painel: "Só um administrador pode criar automações por aqui"**: o usuário logado não é administrador, ou o add-on
+  não conseguiu perguntar ao Home Assistant (o registro diz `não consegui conferir no Home Assistant se o usuário é administrador`).
+- **Automações pelo painel: "desligadas nesta casa"**: a opção `automations_panel` está vazia ou `off`, ou a chave da casa no centro está
+  desligada, ou o add-on não está pareado. O registro do add-on diz o motivo que o centro deu (`option_off`, `off`, `old_addon`...).
+- **Automações pelo painel: "A central da IQ ainda não tem as automações pelo painel"**: o centro é mais antigo que o add-on. Nada muda
+  na casa; espere a atualização do centro.
 
 ## Contrato v2 (para a equipe técnica)
 
@@ -588,11 +655,16 @@ pareamento: `Authorization: Bearer <credencial>` e `X-IQ-Edge-Home: <id da casa>
 | `POST pair` | `{code, hostname, addon_version, arch, ha_version}` | `{home_id, home_name, credential, poll_wait: 25, heartbeat_every: 300, contract: 2}` · 400/403 `code` |
 | `GET jobs?wait=25` | — | 200 `{id, kind, request, deadline, contract}` ou 204 (sem tarefa; `Retry-After` quando o centro está cheio) |
 | `POST jobs/<id>/result` | `{ok: true, status, data}` ou `{ok: false, error, detail}` | 200 · 404 tarefa desconhecida · 409 vencida ou já respondida |
-| `POST heartbeat` | `{ha_version, addon_version, health: ok\|ha_unreachable, programs}` | 200 `{ok, heartbeat_every}` |
+| `POST heartbeat` | `{ha_version, addon_version, health: ok\|ha_unreachable, programs, whatsapp_brain, automations_panel: on\|off}` | 200 `{ok, heartbeat_every}` |
 | `POST prefs` | `{prefs, user: {id, name}}` | 200 `{ok, version}` · 422 preferências inválidas |
 | `POST rotate` | `{}` | 200 `{credential, previous_valid_until}` (a anterior vale mais 5 min) |
 | `POST family-places` (0.4.1) | `{}` | 200 `{members: [{id, name, places: [{id, name}], current}]}` (só membros desta casa com mais de um lugar; nunca telefone) · 404 `route` num centro mais antigo |
 | `POST family-place-set` (0.4.1) | `{member_id, place}` | 200 `{ok, current: {id, name}}` · 422 `invalid`, `member` ou `place` (nada muda) |
+| `POST automation-state` (0.5.0) | `{}` | 200 `{ok, on: true, why: "", cap_usd, spent_today_usd, busy}` ou `{ok, on: false, why: "off", reason}` |
+| `POST automation-draft` (0.5.0) | `{text, base?, user: {id, name}}` | 200 `{ok: true, draft}` · 200 `{ok: false, error, message}` |
+| `POST automation-draft-get` (0.5.0) | `{id, results?: {main: {valid, error?}, suggestion?: {valid, error?}}}` | 200 `{ok: true, status: working\|checking\|ready\|failed, check?, proposal?, error?, message?}` · 200 `{ok: false, error, message}` |
+| `POST automation-act` (0.5.0) | `{id, action, name?, user: {id, name}}` | 200 `{ok: true, proposal?}` · 200 `{ok: false, error, message}` |
+| `POST automation-list` (0.5.0) | `{}` | 200 `{ok: true, items}` · 200 `{ok: false, error, message}` |
 | `POST unpair` | `{user: {name}}` | 200 `{ok}` |
 | `POST briefing-compose` | `{language, max_words, rules, house_state, facts: {names, weather, open, alarm}, candidates: [{source, limit, titles}], total_min?, total_max?}` (≤ 64 KiB) | 200 `{text, picks: [{source, indices}], model, words}` · 401/410 · 422 `invalid` · 429 `rate` · 502 `ai_failed` · 503 `no_key` |
 | `POST voice-route` | `{text (1 a 500 caracteres), language}` | 200 `{route: local\|agent, category: simple\|compound\|config\|chat\|unknown, sensitive, confidence, engine: jev\|simulated\|none, reason, ms}` · 401/410/413/422/429/5xx |
@@ -622,6 +694,14 @@ pending?}`. Cada ida e volta tem até 35 s; o pedido inteiro, 45 s; cada chamada
 410, 413, 422, 429 e 5xx viram uma frase curta (tabela em **Frases de falha**). O add-on confere de novo, antes de chamar o Home
 Assistant, a lista fechada, os aparelhos deste pedido e ainda expostos, os campos e a confirmação (ver **O que o add-on confere
 sozinho**). O texto, os aparelhos e a fala vão só no corpo da chamada: nunca no registro, em contador ou em erro.
+
+**Automações pelo painel (0.5.0, só com `automations_panel` em `on`):** o cartão chama o add-on em `/painel/v1/<nome>` (ingress, JSON; todo
+`POST` com `X-IQ-Csrf`; 401 para token errado, 403 para quem não é o proxy do Supervisor, 404 e 405 para nome e método errados; as recusas
+legíveis são 200 `{ok: false, error, message}` com os códigos `off`, `not_admin`, `center`, `cap`, `busy`, `invalid`, `gone`, `changed`,
+`failed`). Cada chamada é uma das cinco rotas acima, uma tentativa: 8 s de espera (`automation-act`: 75 s, porque aprovar, desfazer,
+excluir e renomear uma automação ligada esperam as tarefas `ha` desta casa). Em `checking`, o add-on roda `validate_config` (websocket do Home Assistant) em `triggers`,
+`conditions` e `actions` de cada `config` e chama `automation-draft-get` de novo com `results`; o cartão nunca recebe `checking`. Um
+centro sem as rotas (404 `route`), sem resposta ou não pareado vira `center` (ou `off`, sem pareamento) com uma frase.
 
 `voice-route` (0.2.5): uma tentativa e cerca de 2 s no total; depois disso o pedido segue para o assistente. Qualquer erro (401, 410,
 413, 422, 429, 5xx, tempo esgotado, resposta fora do formato) vira "assistente". Texto com mais de 500 caracteres nem vai à
@@ -726,3 +806,16 @@ member name, lower case and accents ignored; equal, or the same first word; if t
 places from the center every time the page opens, so a change made by message shows there; after saving it reads again and shows the
 place in force. With no match, one place only, the option off, or a center that does not answer (or is older), it is one plain line and no
 form; a failed save is never assumed saved.
+
+Since 0.5.0 the option `automations_panel` (`off` when empty) lets an ADMINISTRATOR of this Home Assistant ask for an automation by text or
+voice on the home dashboard card (page **Automações**), when the home's switch is on in the center too. The center drafts it in plain words
+and nothing changes in the home before he approves it (the write has a backup and an undo, through the center's usual jobs). The card calls
+this add-on through ingress (`/painel/v1`: `state`, `draft`, `draft?id=`, `act`, `list`; no new port); each call becomes one edge route of
+contract 2 (`automation-state`, `automation-draft`, `automation-draft-get`, `automation-act`, `automation-list`). The add-on accepts only
+the Supervisor's ingress proxy, only with the option on, only with the anti-CSRF header `X-IQ-Csrf` on every POST (tied to the Home
+Assistant user), and only for an admin: it asks Home Assistant itself (websocket `config/auth/list`: the owner or the administrators group,
+active, not a system user; kept 1 minute) and refuses when it cannot tell. Before a proposal is shown, the add-on runs Home Assistant's own
+`validate_config` on its triggers, conditions and actions (and the suggestion's) and sends the results to the center; it fills the
+automation's `entity_id` from the home's states. Each panel call runs in its own thread of the tab's server, so the job poll keeps running
+the center's jobs while an approval waits. The words of a request stay only in memory during the call; the log gets codes only. With the
+option off nothing changed.

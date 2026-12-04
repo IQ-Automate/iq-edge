@@ -74,5 +74,8 @@ configuration:
   whatsapp_brain:
     name: Family WhatsApp — the home acts
     description: "With on, a member of this home registered by IQ who writes to the IQ business WhatsApp CAN MAKE THE HOME ACT (lights, climate, media, covers, scenes), through the same closed list as the voice; it never opens a gate, a garage or a door and never unlocks by message. With direct, those too, only for a member IQ allowed. The home's switch in the IQ center must be on as well. Empty or off (default) = the home never acts by message."
+  automations_panel:
+    name: Automations from the dashboard (admins only)
+    description: "With on, an ADMINISTRATOR of this Home Assistant can ask for an automation by text or voice on the home dashboard card (page Automações). The IQ center writes a proposal in plain words; NOTHING CHANGES IN THE HOME before he approves it, and every change has a backup and an undo. Non-administrators are refused. The home's switch in the IQ center must be on as well. Empty or off (default) = the card's calls are refused and nothing changes."
 network:
   8098/tcp: "Voice router for Home Assistant (webhook-conversation). Not needed on the host: Home Assistant reaches it inside."

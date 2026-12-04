@@ -8,6 +8,9 @@ password to type in the integration "webhook-conversation", the mode, the kind o
 never the address) and the counters since the start; never a word of a request).
 Since 0.4.1 the "Estado" page also has "WhatsApp age em" (lote WC2): the family member whose name is the signed-in Home Assistant user's
 and who has several places picks where his WhatsApp messages act (read from the center each time the page opens; never another member).
+Since 0.5.0 (lote AU3) the same server answers the dashboard card's JSON calls /painel/v1/* (panel.py: the option automations_panel, the
+anti-CSRF header X-IQ-Csrf and the admin check), and "Estado" has the line "Automações pelo painel". A panel call runs in its own request
+thread like every page, so an approve that waits on the center's jobs never stops the tab (nor the poll loop, which has its own thread).
 
 Only the Supervisor's ingress proxy (172.30.32.2) may connect (any other address gets 403): Home Assistant already signed the person
 in and tells who it is (X-Remote-User-*; trusted only because of that). Plain HTML, relative links under X-Ingress-Path, forms POST
@@ -16,6 +19,7 @@ password is shown). Standard library only (http.server, one thread per request).
 import hashlib
 import hmac
 import html
+import json
 import logging
 import re
 import secrets
@@ -25,7 +29,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
-from . import briefing, prefs, ready, relay, schedule, settings, voice_http
+from . import briefing, panel, prefs, ready, relay, schedule, settings, voice_http
 
 logger = logging.getLogger('iq_edge.web')
 INGRESS = re.compile(r'/api/hassio_ingress/[A-Za-z0-9_-]{1,128}')
@@ -173,15 +177,20 @@ def parse_form(form, current):
 
 class App:
     """What the pages need: the center client (status, pair, unpair, send_prefs, the AI's last answer), the listener of Home
-    Assistant's event iq_bom_dia (None outside Home Assistant), the voice router (None: it is off; the Assistente page says so) and a per-process
-    secret for the CSRF tokens."""
+    Assistant's event iq_bom_dia (None outside Home Assistant), the voice router (None: it is off; the Assistente page says so), a per-process
+    secret for the CSRF tokens and (0.5.0) the dashboard card's automations (panel.Panel; tests give their own)."""
 
-    def __init__(self, center, listener=None, voice=None):
+    def __init__(self, center, listener=None, voice=None, panel_api=None):
         self.center, self.listener, self.voice = center, listener, voice
         self.secret = secrets.token_bytes(32)
+        self.panel = panel_api or panel.Panel(center, token=self.panel_csrf)
 
     def csrf(self, user_id):
         return hmac.new(self.secret, (user_id or '-').encode(), hashlib.sha256).hexdigest()[:40]
+
+    def panel_csrf(self, user_id):
+        """0.5.0: the card's token (X-IQ-Csrf) for one Home Assistant user: the same secret as the forms', never the same value."""
+        return hmac.new(self.secret, b'painel\0' + (user_id or '-').encode(), hashlib.sha256).hexdigest()[:40]
 
 
 def make_handler(app):
@@ -254,12 +263,33 @@ def make_handler(app):
                 return None
             return form
 
+        def panel_api(self, method):
+            """0.5.0 (lote AU3): one of the dashboard card's /painel/v1 calls (panel.Panel.serve). The POST body is read here (at most
+            panel.MAX_BODY; a bigger one up to MAX_FORM is read and dropped, anything else is not read and the connection closes) and
+            lives only in this call's memory: never logged."""
+            body = None
+            if method == 'POST':
+                try:
+                    size = int(self.headers.get('Content-Length') or 0)
+                except ValueError:
+                    size = -1
+                if 0 <= size <= panel.MAX_BODY:
+                    body = self.rfile.read(size)
+                elif 0 < size <= MAX_FORM:
+                    self.rfile.read(size)  # refused as `invalid`; read so the answer is not lost to a reset connection
+                else:
+                    self.close_connection = True
+            status, data = app.panel.serve(method, self.path, self.user(), self.header('X-IQ-Csrf'), body)
+            return self.send(status, json.dumps(data, ensure_ascii=False), 'application/json; charset=utf-8')
+
         # ---- routes ----
         def do_GET(self):
             if not self.allowed():
                 self.close_connection = True
                 return self.send(403, 'Forbidden', 'text/plain; charset=utf-8')
             path = self.path.split('?', 1)[0]
+            if path.startswith(panel.PREFIX):
+                return self.panel_api('GET')
             if path == '/style.css':
                 return self.send(200, STYLE, 'text/css; charset=utf-8')
             if path in ('/', ''):
@@ -279,6 +309,8 @@ def make_handler(app):
                 self.close_connection = True
                 return self.send(403, 'Forbidden', 'text/plain; charset=utf-8')
             path = self.path.split('?', 1)[0]
+            if path.startswith(panel.PREFIX):  # JSON with X-IQ-Csrf, not a form
+                return self.panel_api('POST')
             form = self.form_data()
             if form is None:
                 return self.page(self.t('Recusado', 'Refused'), '', f'<section><h1>{self.t("Pedido recusado", "Request refused")}</h1><p>'
@@ -318,6 +350,7 @@ def make_handler(app):
                         + f'<dt>{self.t("Último contato", "Last contact")}</dt><dd>{_e(_ago(info["last_contact"], self.pt()) if info.get("last_contact") else "—")}</dd>'
                         + self.bom_dia_rows(info)
                         + self.whatsapp_row()
+                        + self.panel_row()
                         + f'<dt>{self.t("Plataforma", "Platform")}</dt><dd>{_e(info["center"])}</dd>'
                         + f'<dt>{self.t("Versão", "Version")}</dt><dd>{_e(info["version"])} · {_e(info["arch"])}</dd></dl>'
                         + f'<div class="actions"><a class="button" href="{_e(self.base())}/bom-dia">{self.t("Bom dia →", "Good morning →")}</a>'
@@ -381,6 +414,13 @@ def make_handler(app):
                 if numbers['text_last']:
                     text += self.t(f' · último: {numbers["text_last"]}', f' · last: {numbers["text_last"]}')
             return f'<dt>{self.t("WhatsApp da família", "Family WhatsApp")}</dt><dd>{_e(text)}</dd>'
+
+        def panel_row(self):
+            """0.5.0 (lote AU3): the option automations_panel, in one line."""
+            text = (('ligado: administradores do Home Assistant criam automações pelo painel da casa (a chave da casa no centro também precisa estar ligada)',
+                     'on: Home Assistant administrators create automations from the home dashboard (the home switch in the center must be on too)')
+                    if settings.automations_panel() == 'on' else ('desligado (opção automations_panel)', 'off (option automations_panel)'))
+            return f'<dt>{self.t("Automações pelo painel", "Automations from the dashboard")}</dt><dd>{_e(self.t(*text))}</dd>'
 
         # ---- WhatsApp age em (0.4.1, lote WC2) ----
         def family_section(self):

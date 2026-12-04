@@ -35,7 +35,8 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(settings.voice_port(), 8098)
         self.assertEqual(config['options'], {'center_url': 'https://business.iqautom8.com', 'pairing_code': ''})
         # lote A5: the Bom dia's options are all optional (out of `options`, so they stay unset until someone fills them in)
-        self.assertEqual(set(config['schema']), {'center_url', 'pairing_code'} | set(settings.BRIEFING_OPTIONS) | set(settings.VOICE_OPTIONS))
+        self.assertEqual(set(config['schema']), {'center_url', 'pairing_code'} | set(settings.BRIEFING_OPTIONS) | set(settings.VOICE_OPTIONS)
+                         | set(settings.PANEL_OPTIONS))
         for key in settings.VOICE_OPTIONS:  # 0.2.5: optional, and out of `options`: empty = what the add-on did before
             self.assertNotIn(key, config['options'])
         self.assertEqual(config['schema']['voice_route'], 'list(' + '|'.join(settings.VOICE_MODES) + ')?')
@@ -93,7 +94,7 @@ class PackageTests(unittest.TestCase):
         changelog = (ADDON / 'CHANGELOG.md').read_text(encoding='utf-8')
         entry = changelog[changelog.index('## 0.2.5'):changelog.index('## 0.2.4')]
         self.assertEqual(changelog.count('## 0.2.5'), 1)
-        self.assertEqual(re.findall(r'^## (\d+\.\d+\.\d+)$', changelog, re.M)[:4], ['0.4.1', '0.4.0', '0.3.0', '0.2.7'])  # 0.2.7 (the chat agent), 0.3.0 (the brain), 0.4.0 (the family's WhatsApp) and 0.4.1 (its place) on top
+        self.assertEqual(re.findall(r'^## (\d+\.\d+\.\d+)$', changelog, re.M)[:5], ['0.5.0', '0.4.1', '0.4.0', '0.3.0', '0.2.7'])  # 0.2.7 (the chat agent), 0.3.0 (the brain), 0.4.0 (the family's WhatsApp), 0.4.1 (its place) and 0.5.0 (the dashboard's automations) on top
         for option in ('voice_agent', 'voice_route', *env):
             self.assertIn(f'`{option}`', docs, option)
             self.assertIn(f'`{option}`', entry, option)
@@ -107,8 +108,8 @@ class PackageTests(unittest.TestCase):
         """0.2.7: voice_chat_agent is optional (out of `options`), takes exactly what voice_agent takes, is read from IQ_VOICE_CHAT_AGENT,
         has a name and a description in both languages that say it must not control the house, and is in the docs and the changelog."""
         config = yaml.safe_load((ADDON / 'config.yaml').read_text(encoding='utf-8'))
-        self.assertEqual(config['version'], '0.4.1')  # (0.2.7 when this option came; 0.3.0 since the brain, lote V1b; 0.4.0 since WC1b; 0.4.1 since WC2)
-        self.assertEqual(iq_edge.__version__, '0.4.1')
+        self.assertEqual(config['version'], '0.5.0')  # (0.2.7 when this option came; 0.3.0 since the brain, lote V1b; 0.4.0 since WC1b; 0.4.1 since WC2; 0.5.0 since AU3)
+        self.assertEqual(iq_edge.__version__, '0.5.0')
         self.assertEqual(config['schema']['voice_chat_agent'], config['schema']['voice_agent'])  # the same shape: conversation.<name>?
         self.assertNotIn('voice_chat_agent', config['options'])
         self.assertEqual(settings.VOICE_OPTIONS['voice_chat_agent'], 'IQ_VOICE_CHAT_AGENT')
@@ -132,7 +133,7 @@ class PackageTests(unittest.TestCase):
         IQ_VOICE_CITY, have both translations (the brain's says plainly that it can act in the home and needs the center's switch), and
         the docs, the changelog and the README say the promise changed only with the option on."""
         config = yaml.safe_load((ADDON / 'config.yaml').read_text(encoding='utf-8'))
-        self.assertEqual((config['version'], iq_edge.__version__), ('0.4.1', '0.4.1'))
+        self.assertEqual((config['version'], iq_edge.__version__), ('0.5.0', '0.5.0'))
         self.assertEqual(config['schema']['voice_brain'], 'list(' + '|'.join(settings.BRAIN_MODES) + ')?')
         self.assertEqual(settings.BRAIN_MODES, ('off', 'on'))
         self.assertEqual(config['schema']['voice_city'], 'str(0,80)?')
@@ -205,6 +206,41 @@ class PackageTests(unittest.TestCase):
         self.assertIn('### Em que casa a mensagem age (**WhatsApp age em**, 0.4.1)', (ADDON / 'DOCS.md').read_text(encoding='utf-8'))
         self.assertIn('WhatsApp age em', (REPO / 'README.md').read_text(encoding='utf-8'))
 
+    def test_the_automations_panel_option(self):
+        """0.5.0 (lote AU3): automations_panel (off|on, optional: empty = off) is out of `options`, read from IQ_AUTOMATIONS_PANEL, has both
+        translations (only administrators; nothing changes in the home before approval; the center's switch too), and the docs, the
+        changelog and the README say the bridge, the admin check, the calls and that with the option off nothing changed."""
+        config = yaml.safe_load((ADDON / 'config.yaml').read_text(encoding='utf-8'))
+        self.assertEqual((config['version'], iq_edge.__version__), ('0.5.0', '0.5.0'))
+        self.assertEqual(config['schema']['automations_panel'], 'list(' + '|'.join(settings.PANEL_MODES) + ')?')
+        self.assertEqual(settings.PANEL_MODES, ('off', 'on'))
+        self.assertEqual(settings.PANEL_OPTIONS, {'automations_panel': 'IQ_AUTOMATIONS_PANEL'})
+        self.assertNotIn('automations_panel', config['options'])
+        self.assertNotIn('automations_panel', settings.VOICE_OPTIONS)  # it never turns the voice router on
+        self.assertEqual(config['ports'], {'8098/tcp': None})  # no new port: the card comes through ingress
+        for name, admin, nothing, switch in (('en', 'ADMINISTRATOR', 'NOTHING CHANGES IN THE HOME', 'switch'),
+                                             ('pt-BR', 'ADMINISTRADOR', 'NADA MUDA NA CASA', 'chave')):
+            translations = yaml.safe_load((ADDON / 'translations' / f'{name}.yaml').read_text(encoding='utf-8'))['configuration']
+            for text in (admin, nothing, switch):
+                self.assertIn(text, translations['automations_panel']['description'], name)
+            self.assertTrue(translations['automations_panel']['name'], name)
+        docs = ' '.join((ADDON / 'DOCS.md').read_text(encoding='utf-8').split())
+        changelog = (ADDON / 'CHANGELOG.md').read_text(encoding='utf-8')
+        entry = ' '.join(changelog[changelog.index('## 0.5.0'):changelog.index('## 0.4.1')].split())
+        for text in (docs, entry):
+            for needed in ('`automations_panel`', '/painel/v1', 'administrador', '`config/auth/list`', '`validate_config`', 'X-IQ-Csrf',
+                           'automation-state', 'automation-draft-get', 'automation-act', 'automation-list', 'Com a opção vazia ou `off`, nada mudou'):
+                self.assertIn(needed, text, needed)
+        self.assertIn('## Automações pelo painel (`automations_panel`, 0.5.0)', (ADDON / 'DOCS.md').read_text(encoding='utf-8'))
+        self.assertIn('`automations_panel`', (REPO / 'README.md').read_text(encoding='utf-8'))
+        with mock.patch.dict(os.environ):
+            for value, mode in ((None, 'off'), ('', 'off'), ('off', 'off'), ('ON', 'on'), (' on ', 'on'), ('sim', 'off'), ('direct', 'off')):
+                if value is None:
+                    os.environ.pop('IQ_AUTOMATIONS_PANEL', None)
+                else:
+                    os.environ['IQ_AUTOMATIONS_PANEL'] = value
+                self.assertEqual(settings.automations_panel(), mode, value)
+
     def test_dockerfile_and_repository(self):
         dockerfile = (ADDON / 'Dockerfile').read_text(encoding='utf-8')
         self.assertRegex(dockerfile, r'ARG BUILD_FROM=ghcr\.io/home-assistant/base-python:\d+\.\d+-alpine\d+\.\d+\n')
@@ -253,6 +289,25 @@ class BriefingOptionsTests(EdgeCase):
         self.assertEqual((cfg['atraso'], cfg['espera'], cfg['ocupado'], cfg['voz_pt'], cfg['voz_en'], cfg['satellite']),
                          (3.5, 12.0, 'interromper', 'voz-pt', 'voz-pt', 'assist_satellite.cozinha'))
         self.assertEqual((briefing.satellite(), schedule.prepare_minutes()), ('assist_satellite.cozinha', 45))
+
+    def test_the_panel_option_becomes_its_variable(self):
+        """0.5.0 (lote AU3): automations_panel `on` or `off` (any case, spaces ignored) becomes IQ_AUTOMATIONS_PANEL at start; empty, another
+        value or no options file sets nothing (= off). Only the option's name is returned (for the log)."""
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        for value, variable, mode in (('on', 'on', 'on'), (' ON ', 'on', 'on'), ('off', 'off', 'off'), ('', None, 'off'), ('sim', None, 'off'),
+                                      (True, None, 'off'), (['on'], None, 'off'), (None, None, 'off')):
+            os.environ.pop('IQ_AUTOMATIONS_PANEL', None)
+            settings.write_json(settings.data_dir() / 'options.json', {'center_url': 'https://business.iqautom8.com', 'automations_panel': value},
+                                private=False)
+            applied = settings.apply_panel_options()
+            self.assertEqual((os.environ.get('IQ_AUTOMATIONS_PANEL'), applied, settings.automations_panel()),
+                             (variable, ['automations_panel'] if variable else [], mode), value)
+            self.assertNotIn('IQ_AUTOMATIONS_PANEL', [settings.VOICE_OPTIONS.get(name) for name in settings.apply_voice_options()])
+        os.environ.pop('IQ_AUTOMATIONS_PANEL', None)
+        (settings.data_dir() / 'options.json').unlink()
+        self.assertEqual((settings.apply_panel_options(), settings.automations_panel()), ([], 'off'))
 
     def test_greet_names_true_false_or_unset(self):
         """0.2.2: `greet_names` is a boolean: the Supervisor writes JSON true/false. 0.2.3: unset (or no options file) means off: no
