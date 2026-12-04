@@ -9,6 +9,8 @@ one try per round trip, 35 s at most, any failure = NoTurn; brain.py checks ever
 Since 0.4.0 (lote WC1b) a job `text_turn` ({origin}, a member's WhatsApp message; never the words) opens such a turn without the local
 assistant (brain.text_turn), only with the option whatsapp_brain on or direct (off = refused). It runs in a thread of its own (at most
 MAX_TEXT_JOBS at once) so the poll loop never waits for it; the heartbeat says the option to the center.
+Since 0.4.1 (lote WC2) the tab's "WhatsApp age em" reads the members of this home who have several places (family-places) and sets where
+one member's messages act (family-place-set): one try each, a few seconds, any failure = a plain line in the tab, nothing assumed saved.
 
 The credential (32 random bytes from the center, delivered once) lives only in /data/edge.json (mode 600) and in the Authorization
 header of each call; never in a log, the tab or an answer. A code the center refused is never sent again by itself (it would spend
@@ -53,6 +55,9 @@ TURN_CONNECT = 3.0
 MAX_TURN_BODY = 480 * 1024  # bytes (UTF-8, not escaped): the center answers 413 above 512 KiB; the caller cuts the entity list first
 TURN_ERRORS = {400: 'contract', 401: 'revoked', 404: 'turn', 409: 'busy', 410: 'home_deleted', 413: 'too_big', 422: 'invalid', 429: 'rate'}
 MAX_TEXT_JOBS = 2  # 0.4.0: text turns at once (each in its own thread); one more is answered `busy` at once
+FAMILY_TIMEOUT = (3.0, 6.0)  # 0.4.1: seconds to connect, to wait for the answer; the tab is waiting while the page is drawn
+FAMILY_CODES = ('invalid', 'member', 'place')  # the center's refusals of family-place-set (422); anything else is read as `unknown`
+MAX_FAMILY = 20  # members and places read from the center
 logger = logging.getLogger('iq_edge.center')
 
 
@@ -138,6 +143,8 @@ class Center:
         self.turn_session.trust_env = False
         self.text_session = requests.Session()  # 0.4.0: the answer of a text turn's job, from its own thread
         self.text_session.trust_env = False
+        self.family_session = requests.Session()  # 0.4.1: the tab's "WhatsApp age em", called from the tab's threads
+        self.family_session.trust_env = False
         self.text_brain = None  # 0.4.0: the Brain that runs a text turn (__main__ sets it when whatsapp_brain is on or direct)
         self.text_jobs = 0
         self._local = threading.local()  # a preview job's deadline (the center gives up on it after that)
@@ -536,6 +543,58 @@ class Center:
         if not isinstance(data, dict) or data.get('status') not in ('calls', 'done'):
             raise NoTurn('bad_response')
         return data
+
+    # ---- 0.4.1: where the family's WhatsApp messages act (the tab's "WhatsApp age em") ----
+
+    @staticmethod
+    def _family_member(item):
+        """One member as the center answers it → {id, name, places: [{id, name}], current}, or None when anything is off (the whole answer is
+        then not used: the tab never shows a half-read list). `current` must be one of the places. (The center lists only members with more
+        than one place; the tab checks it again, so a member with one is never offered a choice.)"""
+        if not isinstance(item, dict) or not isinstance(item.get('places'), list) or len(item['places']) > MAX_FAMILY:
+            return None
+        ident, name, current = item.get('id'), item.get('name'), item.get('current')
+        places = [{'id': p['id'], 'name': p['name']} for p in item['places']
+                  if isinstance(p, dict) and isinstance(p.get('id'), str) and p['id'] and isinstance(p.get('name'), str) and p['name'].strip()]
+        if not (isinstance(ident, str) and ident and isinstance(name, str) and name.strip()) or len(places) != len(item['places']) or not places:
+            return None
+        if current not in [p['id'] for p in places]:
+            return None
+        return {'id': ident, 'name': name, 'places': places, 'current': current}
+
+    def family_places(self):
+        """POST family-places → the members of this home with more than one place, [{id, name, places: [{id, name}], current}], read from the
+        center each time; None when the center did not answer well (not paired, offline, slow, an older center that does not know the route,
+        a refusal, a malformed answer): the tab then says so, in one line, and shows no form. No phone comes from the center and nothing is logged."""
+        if not self.paired():
+            return None
+        try:
+            status, data, _ = self._request('POST', 'family-places', {}, timeout=FAMILY_TIMEOUT, session=self.family_session)
+        except (Revoked, requests.RequestException):
+            return None
+        members = data.get('members') if status == 200 and isinstance(data, dict) else None
+        if not isinstance(members, list) or len(members) > MAX_FAMILY:
+            return None
+        found = [self._family_member(item) for item in members]
+        return None if None in found else found
+
+    def family_set(self, member_id, place_id):
+        """POST family-place-set → ('', {id, name}) when the center now has `place_id` as the member's place, else (code, None) and nothing is
+        assumed saved: the center's 422 code (`invalid`, `member`, `place`), `offline` (no answer in time) or `unknown` (an older center, a
+        malformed answer, anything else)."""
+        if not self.paired():
+            return 'offline', None
+        try:
+            status, data, _ = self._request('POST', 'family-place-set', {'member_id': str(member_id), 'place': str(place_id)},
+                                            timeout=FAMILY_TIMEOUT, session=self.family_session)
+        except (Revoked, requests.RequestException):
+            return 'offline', None
+        if status == 200 and isinstance(data, dict) and data.get('ok') is True and isinstance(data.get('current'), dict):
+            current = data['current']
+            if isinstance(current.get('id'), str) and isinstance(current.get('name'), str):
+                return '', {'id': current['id'], 'name': current['name']}
+        code = data.get('error') if status == 422 and isinstance(data, dict) else ''
+        return (code if code in FAMILY_CODES else 'unknown'), None
 
     # ---- heartbeat, rotation, the client's Bom dia, unpair ----
 

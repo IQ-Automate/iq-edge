@@ -16,7 +16,8 @@ você edita.
   Veja **Voz pelo centro**.
 - **Desde a 0.4.0, só com a opção `whatsapp_brain` ligada:** um membro desta casa cadastrado pela IQ, que escreve ao WhatsApp da IQ,
   pode fazer a casa agir pela mesma lista fechada. Por mensagem, a casa nunca abre portão, garagem ou porta nem destranca, a não ser
-  com `direct` e para o membro que a IQ liberou. Veja **WhatsApp da família**.
+  com `direct` e para o membro que a IQ liberou. Veja **WhatsApp da família**. Desde a 0.4.1, o membro com mais de uma casa também
+  escolhe, na aba **Estado**, em que casa as mensagens dele agem (**WhatsApp age em**).
 - Fala o Bom dia no alto-falante que você escolher, no horário e nos dias que você escolher, ou quando uma automação do Home
   Assistant dispara o evento `iq_bom_dia`.
 - Pede à plataforma o texto do Bom dia escrito por IA. A chave da IA fica só na plataforma: a casa manda só os dados do resumo
@@ -513,6 +514,23 @@ ligadas, o assistente do centro entende o pedido e **a casa age**, pela mesma li
 Cada pedido por mensagem roda numa linha própria do add-on (no máximo 2 ao mesmo tempo), então a busca de tarefas nunca espera. O pedido
 inteiro tem até 50 segundos; o centro espera até 60.
 
+### Em que casa a mensagem age (**WhatsApp age em**, 0.4.1)
+
+Um membro com **mais de uma casa** na lista dele tem um "lugar atual": é nele que o pedido age. Ele troca mandando "lugar" ao WhatsApp
+da IQ ou, desde a 0.4.1, **aqui**, na aba **Estado**, no bloco **WhatsApp age em**:
+
+- O bloco mostra **só o membro cujo nome é o do usuário do Home Assistant** que abriu a aba. Compara-se o nome de exibição do usuário
+  com o nome do membro, sem diferença de maiúsculas nem de acentos: iguais, ou com a primeira palavra igual. Se mais de um membro servir,
+  nenhum aparece. **Nunca lista outros membros.**
+- Com par, o bloco mostra os lugares dele em botões de escolha, o atual marcado, e o botão **Salvar**. Depois de salvar, a página lê o
+  centro de novo e mostra o lugar que está valendo; a próxima mensagem já age nele.
+- Sem par, com um lugar só, com a opção `whatsapp_brain` desligada, ou se o centro não responder (ou for mais antigo), o bloco é uma frase
+  simples, sem formulário. Se o salvar falhar, nada é dado como salvo: a página mostra o lugar que o centro tem.
+- O add-on lê os lugares **toda vez** que a página abre, então uma troca feita por mensagem aparece aqui. O centro só responde para esta
+  casa (os membros que têm esta casa como base) e nunca manda telefone. Para quem tem mais de um lugar, a resposta a um pedido começa com
+  o nome da casa onde o pedido agiu ("Casa da Praia: ...").
+- Como o bloco acha a pessoa pelo nome, cada pessoa da casa deve entrar no Home Assistant com o próprio usuário, com o nome dela.
+
 ### O que fica registrado
 
 Só números e códigos: uma linha por pedido no registro do add-on (`WhatsApp (whatsapp_brain): <resultado> em <ms>; idas e voltas, ações
@@ -573,6 +591,8 @@ pareamento: `Authorization: Bearer <credencial>` e `X-IQ-Edge-Home: <id da casa>
 | `POST heartbeat` | `{ha_version, addon_version, health: ok\|ha_unreachable, programs}` | 200 `{ok, heartbeat_every}` |
 | `POST prefs` | `{prefs, user: {id, name}}` | 200 `{ok, version}` · 422 preferências inválidas |
 | `POST rotate` | `{}` | 200 `{credential, previous_valid_until}` (a anterior vale mais 5 min) |
+| `POST family-places` (0.4.1) | `{}` | 200 `{members: [{id, name, places: [{id, name}], current}]}` (só membros desta casa com mais de um lugar; nunca telefone) · 404 `route` num centro mais antigo |
+| `POST family-place-set` (0.4.1) | `{member_id, place}` | 200 `{ok, current: {id, name}}` · 422 `invalid`, `member` ou `place` (nada muda) |
 | `POST unpair` | `{user: {name}}` | 200 `{ok}` |
 | `POST briefing-compose` | `{language, max_words, rules, house_state, facts: {names, weather, open, alarm}, candidates: [{source, limit, titles}], total_min?, total_max?}` (≤ 64 KiB) | 200 `{text, picks: [{source, indices}], model, words}` · 401/410 · 422 `invalid` · 429 `rate` · 502 `ai_failed` · 503 `no_key` |
 | `POST voice-route` | `{text (1 a 500 caracteres), language}` | 200 `{route: local\|agent, category: simple\|compound\|config\|chat\|unknown, sensitive, confidence, engine: jev\|simulated\|none, reason, ms}` · 401/410/413/422/429/5xx |
@@ -699,3 +719,10 @@ checks every call as for voice and answers the job with the outcome only (the re
 opening a gate, a garage or a door, unlocking and a relay, scene or script named for them are never done by message; with `direct`, they
 are, only when the center marks the call `direct` (a member IQ allowed) and the option is `direct`. Each text turn runs in its own thread
 (at most 2), the heartbeat reports the option, and the **Status** page shows it. With the option off nothing changed.
+
+Since 0.4.1 the **Status** page has a block **WhatsApp acts in** (with the option on): a family member who has more than one place picks
+where his WhatsApp requests act. The block shows only the member whose name is the signed-in Home Assistant user's (display name against
+member name, lower case and accents ignored; equal, or the same first word; if two members fit, none), never another member. It reads the
+places from the center every time the page opens, so a change made by message shows there; after saving it reads again and shows the
+place in force. With no match, one place only, the option off, or a center that does not answer (or is older), it is one plain line and no
+form; a failed save is never assumed saved.

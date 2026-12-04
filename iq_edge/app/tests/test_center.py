@@ -193,6 +193,81 @@ class TextJobTests(PairedCase):
         self.assertEqual(self.edge.text_jobs, 0)
 
 
+class FamilyPlaceTests(PairedCase):
+    """0.4.1 (lote WC2): the two calls of the tab's "WhatsApp age em": one try each, any failure is None / a code, a malformed answer is never
+    used, and a 401 here does not make the add-on forget its credential (the poll loop decides that)."""
+    ANA = {'id': 'm-ana', 'name': 'Ana Teste', 'current': 'h-1', 'places': [{'id': 'h-1', 'name': 'Casa Azul'}, {'id': 'h-2', 'name': 'Casa da Praia'}]}
+
+    def setUp(self):
+        super().setUp()
+        self.center.family = [json.loads(json.dumps(self.ANA))]
+
+    def test_the_read_and_the_set(self):
+        self.assertEqual(self.edge.family_places(), [self.ANA])
+        self.assertEqual(self.center.log[-1], ('POST', 'family-places', {}))
+        self.assertEqual(self.edge.family_set('m-ana', 'h-2'), ('', {'id': 'h-2', 'name': 'Casa da Praia'}))
+        self.assertEqual(self.center.log[-1], ('POST', 'family-place-set', {'member_id': 'm-ana', 'place': 'h-2'}))
+        self.assertEqual(self.edge.family_places()[0]['current'], 'h-2')
+        self.assertEqual(self.edge.family_places(), self.edge.family_places())  # a read changes nothing
+        self.assertEqual([s['place'] for s in self.center.family_sets], ['h-2'])
+
+    def test_the_center_refusals_come_back_as_their_code(self):
+        self.assertEqual(self.edge.family_set('nobody', 'h-2'), ('member', None))
+        self.assertEqual(self.edge.family_set('m-ana', 'nowhere'), ('place', None))
+        self.center.family_set_fail = (422, {'error': 'invalid', 'message': 'x'})
+        self.assertEqual(self.edge.family_set('m-ana', 'h-2'), ('invalid', None))
+        for failure in ((422, {'error': 'something else'}), (422, None), (500, {'error': 'server'}), (404, {'error': 'route'}),
+                        (200, {'ok': True}), (200, {'ok': True, 'current': {'id': 5, 'name': 'x'}}), (200, {'ok': False, 'current': {'id': 'h-2', 'name': 'x'}})):
+            self.center.family_set_fail = failure
+            self.assertEqual(self.edge.family_set('m-ana', 'h-2'), ('unknown', None), failure)
+        self.assertEqual(self.center.family[0]['current'], 'h-1')  # nothing changed in all of it
+
+    def test_a_failure_or_a_malformed_answer_is_none_and_never_half_used(self):
+        bad_places = [[{'id': 'h-1', 'name': 'A'}, {'id': 'h-2'}], [{'id': 'h-1', 'name': 'A'}, 'h-2'], [], 'x', None]
+        for places in bad_places:
+            self.center.family = [dict(self.ANA), dict(self.ANA, id='m-bad', places=places)]
+            self.assertIsNone(self.edge.family_places(), places)  # one bad member and the whole answer is not used
+        self.center.family = [dict(self.ANA, current='h-9')]
+        self.assertIsNone(self.edge.family_places())  # the current place must be one of his places
+        for member in (dict(self.ANA, id=''), dict(self.ANA, name=' '), dict(self.ANA, id=5), 'x', None):
+            self.center.family = [member]
+            self.assertIsNone(self.edge.family_places(), member)
+        self.center.family = [dict(self.ANA, places=self.ANA['places'][:1], current='h-1')]
+        self.assertEqual(len(self.edge.family_places()[0]['places']), 1)  # read as it is; the tab never offers a choice of one
+        self.center.family = [dict(self.ANA, id=f'm-{n}') for n in range(center_module.MAX_FAMILY + 1)]
+        self.assertIsNone(self.edge.family_places())
+        for failure in ((500, {'error': 'server'}), (200, {'members': {}}), (200, {}), (200, None)):
+            self.center.family = [dict(self.ANA)]
+            self.center.family_read_fail = failure
+            self.assertIsNone(self.edge.family_places(), failure)
+        self.center.family_read_fail = None
+        self.center.family = None  # an older center: 404 `route`
+        self.assertIsNone(self.edge.family_places())
+        self.assertEqual(self.edge.family_set('m-ana', 'h-2'), ('unknown', None))
+
+    def test_no_center_not_paired_and_a_401_never_forgets_the_credential(self):
+        self.center.revoked = True  # the center no longer knows the credential: 401
+        self.assertIsNone(self.edge.family_places())
+        self.assertEqual(self.edge.family_set('m-ana', 'h-2'), ('offline', None))
+        self.assertTrue(self.edge.paired())
+        self.center.revoked = False
+        self.center.stop()
+        self.assertIsNone(self.edge.family_places())
+        self.assertEqual(self.edge.family_set('m-ana', 'h-2'), ('offline', None))
+        self.edge.forget('unpaired')
+        self.center.log.clear()
+        self.assertIsNone(self.edge.family_places())
+        self.assertEqual(self.edge.family_set('m-ana', 'h-2'), ('offline', None))
+        self.assertEqual(self.center.log, [])  # not paired: nothing is sent
+
+    def test_nothing_of_it_goes_to_the_log(self):
+        with self.assertLogs('iq_edge', level='INFO') as logs:
+            center_module.logger.info('marker')
+            self.edge.family_places()
+            self.edge.family_set('m-ana', 'h-2')
+        self.assertFalse(any('Ana' in line or 'm-ana' in line or 'Praia' in line for line in logs.output))
+
+
 class LifeTests(PairedCase):
     def test_the_clients_bom_dia_goes_to_the_center_now_or_later(self):
         prefs.save_local(self.prefs(), {'id': 'u1', 'name': 'Franco'})
