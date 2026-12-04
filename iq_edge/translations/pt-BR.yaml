@@ -71,5 +71,8 @@ configuration:
   voice_city:
     name: Voz pelo centro IQ — cidade
     description: A cidade da casa, enviada com cada pedido ao assistente do centro IQ (para o clima e perguntas locais). Vazio (padrão) = nenhuma cidade é enviada.
+  whatsapp_brain:
+    name: WhatsApp da família — a casa age
+    description: "Com on, um membro desta casa cadastrado pela IQ que escreve ao WhatsApp da IQ PODE FAZER A CASA AGIR (luzes, ar, som, cortinas, cenas), pela mesma lista fechada da voz; por mensagem ela nunca abre portão, garagem ou porta nem destranca. Com direct, isso também, só para o membro que a IQ liberou. A chave da casa no centro IQ também precisa estar ligada. Vazio ou off (padrão) = a casa nunca age por mensagem."
 network:
   8098/tcp: "Roteador de voz para o Home Assistant (webhook-conversation). Não precisa abrir no aparelho: o Home Assistant chega por dentro."

@@ -1,5 +1,5 @@
 name: IQ Edge
-version: "0.3.0"
+version: "0.4.0"
 slug: iq_edge
 description: Conecta esta casa à plataforma IQ Autom8 (pareamento por código), traz o Bom dia editável na aba IQ e um roteador da voz do assistente.
 url: https://github.com/IQ-Automate/iq-edge
@@ -19,6 +19,9 @@ homeassistant_api: true
 # can play it again without asking the voice engine for it.
 map:
   - media:rw
+# 0.4.0: whatsapp_brain (optional, off when empty): `on` = a registered member of this home writing to the IQ business WhatsApp can make the
+# home act through the center's brain (the same closed list as the voice; gate, garage and lock are never done by message); `direct` = the
+# same, and those too for a member the IQ owner allowed (risky_direct). The center's switch for the home must be on as well.
 # 0.3.0: voice_brain (optional, off when empty): `on` = Home Assistant's local assistant first, then the IQ center's brain, which may make
 # the home act only through the closed list and with a spoken confirmation (contract v3); voice_city = the city sent with each request.
 # 0.2.7: voice_chat_agent (optional) is a second conversation.* entity that gets only the chat and general questions, instead of the IQ
@@ -57,3 +60,4 @@ schema:
   voice_agent_password: password?
   voice_brain: list(off|on)?
   voice_city: str(0,80)?
+  whatsapp_brain: list(off|on|direct)?

@@ -4,10 +4,12 @@ and preview jobs, the client's Bom dia sent (and re-sent after a failure), rotat
 import json
 import os
 import stat
+import threading
+import time
 import unittest
 from unittest import mock
 
-from iq_edge import center as center_module, prefs
+from iq_edge import center as center_module, prefs, settings
 from iq_edge.center import Center
 from tests.fakes import EdgeCase
 
@@ -27,7 +29,7 @@ class PairingTests(EdgeCase):
             self.assertEqual(stat.S_IMODE(os.stat(edge.path()).st_mode), 0o600)
         self.assertEqual(self.center.pair_info['code'], '123456')
         self.assertEqual((self.center.pair_info['addon_version'], self.center.pair_info['arch'], self.center.pair_info['ha_version']),
-                         ('0.3.0', 'amd64', '2026.10.4'))
+                         (settings.VERSION, 'amd64', '2026.10.4'))
         self.assertEqual(self.ha.options_posts, [{'options': {'center_url': self.center.url, 'pairing_code': ''}}])
         public = edge.public()
         self.assertEqual((public['state'], public['paired'], public['home_name']), ('paired', True, 'Casa <Teste>'))
@@ -73,7 +75,7 @@ class JobTests(PairedCase):
         self.assertEqual(self.edge.step(), 0)
         beat = self.center.heartbeats[0]
         self.assertEqual((beat['ha_version'], beat['health'], beat['addon_version'], beat['programs']),
-                         ('2026.10.4', 'ok', '0.3.0', {'automations': 1, 'scripts': 0, 'scenes': 0}))
+                         ('2026.10.4', 'ok', settings.VERSION, {'automations': 1, 'scripts': 0, 'scenes': 0}))
         self.assertEqual(self.center.results[job], {'ok': True, 'status': 200, 'data': self.ha.config})
         self.assertEqual(self.edge.time_zone, 'America/New_York')
         self.assertEqual(self.edge.step(), 0.0)  # nothing queued: 204, poll again at once
@@ -117,7 +119,7 @@ class JobTests(PairedCase):
         self.assertEqual(self.ha.requests_to('/core/api/services/tts'), [])  # and spoke nothing
         ping = self.center.queue('ping', {}, job_id='g')
         self.edge.step()
-        self.assertEqual(self.center.results[ping]['data'], {'pong': True, 'addon_version': '0.3.0'})
+        self.assertEqual(self.center.results[ping]['data'], {'pong': True, 'addon_version': settings.VERSION})
 
     def test_an_expired_job_never_runs(self):
         self.edge.last_heartbeat = self.edge.clock()
@@ -126,6 +128,69 @@ class JobTests(PairedCase):
         self.edge.step()
         self.assertNotIn(late, self.center.results)
         self.assertNotIn('9', self.ha.objects['automation'])
+
+
+class TextJobTests(PairedCase):
+    """0.4.0 (lote WC1b): the job `text_turn` never blocks the poll loop (a thread of its own, at most MAX_TEXT_JOBS), is refused with the
+    option whatsapp_brain off or empty, and the heartbeat says the option."""
+
+    def setUp(self):
+        super().setUp()
+        self.edge.last_heartbeat = self.edge.clock()
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop('IQ_WHATSAPP_BRAIN', None)
+
+    def test_refused_with_the_option_off_and_the_heartbeat_says_it(self):
+        for value in (None, 'off', 'yes'):
+            if value is None:
+                os.environ.pop('IQ_WHATSAPP_BRAIN', None)
+            else:
+                os.environ['IQ_WHATSAPP_BRAIN'] = value
+            self.edge.text_brain = mock.Mock()  # even with a brain, the option decides
+            job = self.center.queue('text_turn', {'origin': 'a' * 32}, job_id=f'0f0f0f0f-0000-4000-8000-00000000000{len(self.center.results)}')
+            self.assertEqual(self.edge.step(), 0)
+            for _ in range(100):  # the job ran in its own thread: wait for its answer
+                if job in self.center.results:
+                    break
+                time.sleep(0.02)
+            self.assertEqual(self.center.results[job], {'ok': False, 'error': 'refused', 'detail': 'whatsapp_brain off'}, value)
+            self.assertFalse(self.edge.text_brain.text_turn.called)
+        for value, said in (('on', 'on'), ('DIRECT', 'direct'), ('', 'off')):
+            os.environ['IQ_WHATSAPP_BRAIN'] = value
+            self.edge.heartbeat()
+            self.assertEqual(self.center.heartbeats[-1]['whatsapp_brain'], said)
+
+    def test_a_text_turn_never_blocks_the_poll_loop(self):
+        os.environ['IQ_WHATSAPP_BRAIN'] = 'on'
+        gate, started = threading.Event(), []
+        self.addCleanup(gate.set)
+
+        class SlowBrain:
+            def text_turn(self, request):
+                started.append(request)
+                gate.wait(5)
+                return {'ok': True, 'status': 200, 'data': {'outcome': 'ok'}}
+        self.edge.text_brain = SlowBrain()
+        ids = [self.center.queue('text_turn', {'origin': c * 32}, job_id=f'0f0f0f0f-0000-4000-8000-00000000000{n}') for n, c in enumerate('abc')]
+        ping = self.center.queue('ping', {}, job_id='0f0f0f0f-0000-4000-8000-000000000009')
+        for _ in range(4):
+            self.assertEqual(self.edge.step(), 0)  # each returns at once: the slow turns run in their own threads
+        self.assertEqual(self.center.results[ping]['data']['pong'], True)  # the ping was answered while two turns wait
+        self.assertEqual(self.center.results[ids[2]], {'ok': False, 'error': 'busy', 'detail': 'text turns'})  # the third: busy at once
+        gate.set()
+        for _ in range(200):
+            if ids[0] in self.center.results and ids[1] in self.center.results:
+                break
+            time.sleep(0.02)
+        self.assertEqual([self.center.results[i] for i in ids[:2]], [{'ok': True, 'status': 200, 'data': {'outcome': 'ok'}}] * 2)
+        self.assertEqual(sorted(r['origin'] for r in started), ['a' * 32, 'b' * 32])
+        for _ in range(100):
+            if self.edge.text_jobs == 0:
+                break
+            time.sleep(0.02)
+        self.assertEqual(self.edge.text_jobs, 0)
 
 
 class LifeTests(PairedCase):

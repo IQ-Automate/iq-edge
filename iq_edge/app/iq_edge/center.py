@@ -6,6 +6,9 @@ voice-route where a spoken request must go (local assistant or the home's agent)
 Since 0.2.7 a general conversation can be answered by the center's Claude (voice-chat): one try, 25 s at most, any failure = NoChat.
 Since 0.3.0 (lote V1b, contract v3) a spoken request can be a turn of the center's brain (voice-turn, the only call sent with contract 3):
 one try per round trip, 35 s at most, any failure = NoTurn; brain.py checks every call the center asks for before anything is done.
+Since 0.4.0 (lote WC1b) a job `text_turn` ({origin}, a member's WhatsApp message; never the words) opens such a turn without the local
+assistant (brain.text_turn), only with the option whatsapp_brain on or direct (off = refused). It runs in a thread of its own (at most
+MAX_TEXT_JOBS at once) so the poll loop never waits for it; the heartbeat says the option to the center.
 
 The credential (32 random bytes from the center, delivered once) lives only in /data/edge.json (mode 600) and in the Authorization
 header of each call; never in a log, the tab or an answer. A code the center refused is never sent again by itself (it would spend
@@ -49,6 +52,7 @@ TURN_WAIT = 35.0  # seconds to wait for one voice-turn answer: the center's 30 s
 TURN_CONNECT = 3.0
 MAX_TURN_BODY = 480 * 1024  # bytes (UTF-8, not escaped): the center answers 413 above 512 KiB; the caller cuts the entity list first
 TURN_ERRORS = {400: 'contract', 401: 'revoked', 404: 'turn', 409: 'busy', 410: 'home_deleted', 413: 'too_big', 422: 'invalid', 429: 'rate'}
+MAX_TEXT_JOBS = 2  # 0.4.0: text turns at once (each in its own thread); one more is answered `busy` at once
 logger = logging.getLogger('iq_edge.center')
 
 
@@ -132,6 +136,10 @@ class Center:
         self.chat_session.trust_env = False
         self.turn_session = requests.Session()  # voice-turn (0.3.0): its own too
         self.turn_session.trust_env = False
+        self.text_session = requests.Session()  # 0.4.0: the answer of a text turn's job, from its own thread
+        self.text_session.trust_env = False
+        self.text_brain = None  # 0.4.0: the Brain that runs a text turn (__main__ sets it when whatsapp_brain is on or direct)
+        self.text_jobs = 0
         self._local = threading.local()  # a preview job's deadline (the center gives up on it after that)
 
     # ---- the credential file ----
@@ -289,17 +297,53 @@ class Center:
                 self._local.deadline = None
         if kind == 'ping':
             return {'ok': True, 'status': 200, 'data': {'pong': True, 'addon_version': settings.VERSION}}
+        if kind == 'text_turn':  # 0.4.0 (lote WC1b): only with whatsapp_brain on or direct; refused otherwise, nothing runs
+            if self.text_brain is None or settings.whatsapp_brain() == 'off':
+                return {'ok': False, 'error': 'refused', 'detail': 'whatsapp_brain off'}
+            return self.text_brain.text_turn(request if isinstance(request, dict) else {})
         return {'ok': False, 'error': 'invalid', 'detail': 'kind'}
 
-    def answer(self, job, result):
+    def answer(self, job, result, session=None):
         if result is None:
             return
         import json
         if len(json.dumps(result, ensure_ascii=False)) > MAX_RESULT:
             result = {'ok': False, 'error': 'too_big', 'detail': 'answer of Home Assistant too large'}
-        status, _, _ = self._request('POST', f'jobs/{job["id"]}/result', result, timeout=30)
+        status, _, _ = self._request('POST', f'jobs/{job["id"]}/result', result, timeout=30, session=session)
         if status not in (200, 409):
             raise CenterError(status)
+
+    def text_job(self, job):
+        """0.4.0: a `text_turn` job in a thread of its own (it waits for the center's brain and runs calls), so the poll loop never waits
+        for it. At most MAX_TEXT_JOBS at once: one more is answered `busy` at once. Nothing of the job is logged (codes only)."""
+        with self.lock:
+            busy = self.text_jobs >= MAX_TEXT_JOBS
+            if not busy:
+                self.text_jobs += 1
+        if busy:
+            self._answer_text(job, {'ok': False, 'error': 'busy', 'detail': 'text turns'})
+            return None
+
+        def run():
+            try:
+                try:
+                    result = self.run_job(job)
+                except Exception as error:  # never data in the log
+                    logger.warning('Tarefa de mensagem falhou (%s).', error.__class__.__name__)
+                    result = {'ok': False, 'error': 'error', 'detail': 'unexpected'}
+                self._answer_text(job, result)
+            finally:
+                with self.lock:
+                    self.text_jobs -= 1
+        thread = threading.Thread(target=run, name='iq-edge-text', daemon=True)
+        thread.start()
+        return thread
+
+    def _answer_text(self, job, result):
+        try:
+            self.answer(job, result, session=self.text_session)
+        except (Revoked, requests.RequestException, CenterError) as error:
+            logger.info('Não consegui responder uma tarefa de mensagem (%s).', error.__class__.__name__)
 
     # ---- the Bom dia's text by the center's AI (briefing-compose) ----
 
@@ -499,7 +543,8 @@ class Center:
         version, health, programs, time_zone = relay.home_snapshot()
         if time_zone:
             self.time_zone = time_zone
-        body = {'ha_version': version, 'addon_version': settings.VERSION, 'health': health}
+        body = {'ha_version': version, 'addon_version': settings.VERSION, 'health': health,
+                'whatsapp_brain': settings.whatsapp_brain()}  # 0.4.0: the center checks it before it sends a text turn
         if programs:
             body['programs'] = programs
         status, _, _ = self._request('POST', 'heartbeat', body)
@@ -577,6 +622,9 @@ class Center:
                 self.sync_pending()
             job = self.poll_once()
             self.failures = 0
+            if job and job.get('kind') == 'text_turn':  # 0.4.0: never blocks the poll loop
+                self.text_job(job)
+                return 0
             if job:
                 self.answer(job, self.run_job(job))
                 return 0

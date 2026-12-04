@@ -8,12 +8,15 @@ você edita.
 
 - Lê a casa para a IQ: versão do Home Assistant, entidades, automações, scripts e cenas.
 - Aplica na casa só as propostas que a IQ aprovou na plataforma (automações, scripts e cenas), com backup e reversão na plataforma.
-- As tarefas da plataforma nunca ligam, desligam ou abrem nada: elas não chamam serviços do Home Assistant. Isso não mudou na 0.3.0:
-  o canal de tarefas ainda não pode agir.
+- As tarefas da plataforma nunca ligam, desligam ou abrem nada: elas não chamam serviços do Home Assistant. Isso não mudou: o canal de
+  tarefas ainda não pode agir sozinho (a tarefa nova da 0.4.0 só abre um pedido igual ao da voz, e só com `whatsapp_brain` ligada).
 - **Desde a 0.3.0, só com a opção `voice_brain` ligada:** um pedido falado nesta casa pode fazer o assistente do centro **agir na
   casa**, só pela **lista fechada** de ações e com uma confirmação falada para abrir portão, garagem, porta ou janela e para
   destrancar. Também é preciso que a chave da casa esteja ligada no centro (ela vem desligada). Com a opção desligada, nada mudou.
   Veja **Voz pelo centro**.
+- **Desde a 0.4.0, só com a opção `whatsapp_brain` ligada:** um membro desta casa cadastrado pela IQ, que escreve ao WhatsApp da IQ,
+  pode fazer a casa agir pela mesma lista fechada. Por mensagem, a casa nunca abre portão, garagem ou porta nem destranca, a não ser
+  com `direct` e para o membro que a IQ liberou. Veja **WhatsApp da família**.
 - Fala o Bom dia no alto-falante que você escolher, no horário e nos dias que você escolher, ou quando uma automação do Home
   Assistant dispara o evento `iq_bom_dia`.
 - Pede à plataforma o texto do Bom dia escrito por IA. A chave da IA fica só na plataforma: a casa manda só os dados do resumo
@@ -355,8 +358,8 @@ ligadas, um pedido falado nesta casa pode fazer o assistente do centro (o Claude
 - a chave **Voz que age na casa** desta casa, no centro (só a IQ liga; ela vem desligada, e tem um teto de gasto por dia).
 
 **Com a opção desligada, nada mudou:** o add-on é o da 0.2.7 e não executa nada para o centro, mesmo que o centro peça. O canal de
-tarefas da plataforma **ainda não pode agir** em nenhum caso: ele só lê a casa e grava as automações, scripts e cenas que a IQ
-aprovou.
+tarefas da plataforma **ainda não pode agir** sozinho: ele só lê a casa e grava as automações, scripts e cenas que a IQ aprovou (a
+tarefa `text_turn` da 0.4.0 só abre um pedido de mensagem; veja **WhatsApp da família**).
 
 ### As quatro guardas
 
@@ -476,6 +479,53 @@ Assistant pode terminar a ação dele depois; uma ação de alternar pode então
 dos nomes: um relé (`switch`) que abre um portão e cujo nome não diz isso (por exemplo, "Motor") não pede o "sim", nem no centro nem
 no add-on. Dê nomes claros a esses aparelhos (com "portão", "garagem"...), ou não os exponha ao assistente de voz.
 
+## WhatsApp da família (`whatsapp_brain`, 0.4.0)
+
+Um membro desta casa cadastrado pela IQ escreve ao WhatsApp da IQ ("apaga as luzes da sala", "liga o ar em 22"). Com as duas chaves
+ligadas, o assistente do centro entende o pedido e **a casa age**, pela mesma lista fechada da voz:
+
+- a opção `whatsapp_brain` do add-on em `on` ou `direct` (vazia ou `off` = desligada); e
+- a chave **Família no WhatsApp** desta casa, no centro (só a IQ liga; ela vem desligada, e tem um teto de gasto por dia só dela).
+
+**Com a opção vazia ou `off`, nada mudou:** o add-on recusa o pedido e não executa nada. Ela não liga o roteador de voz.
+
+| Opção | O que a casa faz por mensagem |
+| --- | --- |
+| `off` (ou vazia) | Nada. O membro recebe uma frase dizendo que a casa ainda não atende pelo WhatsApp. |
+| `on` | Luzes, relés, ventiladores, ar, som, controles, cortinas, cenas e scripts da lista fechada. **Nunca** abre portão, garagem, porta ou janela, nunca destranca e nunca liga relé, cena ou script com nome de portão, garagem, fechadura ou alarme: o membro recebe a resposta dizendo para usar o painel. |
+| `direct` | O mesmo e, **só para o membro que a IQ liberou** ("Pode abrir portão e fechadura sem confirmar"), também essas ações, na hora e sem pergunta. Para os outros membros, como em `on`. |
+
+### Como funciona
+
+1. O centro recebe a mensagem e confere, para a casa em que o membro está: a chave da casa, o add-on pareado e com contato, na versão
+   0.4.0 ou mais nova, a opção `whatsapp_brain` (que o add-on diz no heartbeat) e o teto do dia. Faltando algo, o membro recebe uma
+   frase curta dizendo o quê, e nada vai à IA.
+2. O centro guarda o texto **só na memória** e manda ao add-on a tarefa `text_turn`, com um código de uso único (`origin`): **nunca o
+   texto**.
+3. O add-on lê os aparelhos expostos ao assistente de voz e abre um pedido ao centro igual ao da voz (`voice-turn`), com o código, o
+   fuso, a cidade (`voice_city`) e os aparelhos: sem o assistente local, sem cômodo e sem nome de quem escreveu.
+4. Cada ação que o centro pede é conferida pelo add-on como na voz (lista fechada, aparelhos deste pedido e ainda expostos, campos e
+   limites). Uma ação de portão, garagem, porta, janela, fechadura ou alarme só passa quando vem marcada como direta pelo centro **e** a
+   opção é `direct`. O resto é recusado e nada é chamado.
+5. O add-on responde a tarefa só com o resultado. A resposta ao membro é escrita pelo centro e sai pelo WhatsApp: **nunca passa pela
+   casa**.
+
+Cada pedido por mensagem roda numa linha própria do add-on (no máximo 2 ao mesmo tempo), então a busca de tarefas nunca espera. O pedido
+inteiro tem até 50 segundos; o centro espera até 60.
+
+### O que fica registrado
+
+Só números e códigos: uma linha por pedido no registro do add-on (`WhatsApp (whatsapp_brain): <resultado> em <ms>; idas e voltas, ações
+feitas, ações recusadas`) e, na aba **Estado**, a linha **WhatsApp da família** (a opção, os pedidos desde o início e o último
+resultado). **Nunca** o texto da mensagem, a resposta, nomes ou estados.
+
+### Ligar o WhatsApp da família (passos)
+
+1. Peça à IQ para cadastrar os membros e ligar a chave **Família no WhatsApp** desta casa no centro.
+2. Nas opções do add-on, escolha `whatsapp_brain` = `on` (ou `direct`, se a IQ for liberar portão e fechadura para algum membro).
+3. Reinicie o add-on. Na aba **Estado**, confira a linha **WhatsApp da família**.
+4. Para desligar: escolha `whatsapp_brain` = `off` e reinicie o add-on. Ou peça à IQ para desligar a chave da casa.
+
 ## Problemas comuns
 
 - **"A plataforma recusou o código"**: o código está errado, venceu ou já foi usado. Peça outro.
@@ -527,8 +577,9 @@ pareamento: `Authorization: Bearer <credencial>` e `X-IQ-Edge-Home: <id da casa>
 | `POST briefing-compose` | `{language, max_words, rules, house_state, facts: {names, weather, open, alarm}, candidates: [{source, limit, titles}], total_min?, total_max?}` (≤ 64 KiB) | 200 `{text, picks: [{source, indices}], model, words}` · 401/410 · 422 `invalid` · 429 `rate` · 502 `ai_failed` · 503 `no_key` |
 | `POST voice-route` | `{text (1 a 500 caracteres), language}` | 200 `{route: local\|agent, category: simple\|compound\|config\|chat\|unknown, sensitive, confidence, engine: jev\|simulated\|none, reason, ms}` · 401/410/413/422/429/5xx |
 
-Tipos de tarefa: `ha` (`{method, path, body?}`, só a lista abaixo), `prefs` (`{version, prefs}`), `preview` (`{prefs, language}`) e
-`ping`. Lista permitida para `ha`, conferida de novo no add-on: `GET /api/config`, `GET /api/states`, `GET /api/states/<entidade>`,
+Tipos de tarefa: `ha` (`{method, path, body?}`, só a lista abaixo), `prefs` (`{version, prefs}`), `preview` (`{prefs, language}`),
+`ping` e, desde a 0.4.0, `text_turn` (`{origin}`: abre um `voice-turn` com `{origin, direct, time_zone?, city?, entities}`, sem `text`;
+resposta `{ok: true, data: {outcome}}`, ou `refused` com `whatsapp_brain` desligada; ver **WhatsApp da família**). Lista permitida para `ha`, conferida de novo no add-on: `GET /api/config`, `GET /api/states`, `GET /api/states/<entidade>`,
 `GET /api/services`, `GET/POST/DELETE /api/config/{automation,script,scene}/config/<id>` e `POST /api/config/core/check_config`.
 Qualquer outra resposta é `forbidden`. Tarefa vencida (`deadline`) nunca roda. Erros: 401 credencial desconhecida ou revogada (o
 add-on esquece a credencial), 429 limite (`Retry-After`), 413 corpo grande demais. As preferências seguem o formato v1 da
@@ -640,3 +691,11 @@ exposed devices (name, area, state, a few attributes; at most 400). When the cen
 with "?" (that is what makes Home Assistant listen again). The classifier, the chat answerer and the old agent are not used; a failure is
 a short spoken sentence, with no other agent. Only numbers and codes are logged. With the option off nothing changed, and the jobs
 channel still cannot act.
+
+Since 0.4.0 the option `whatsapp_brain` (`off` when empty) lets a member of this home registered by IQ, writing to the IQ business
+WhatsApp, make the home act through the same closed list, when the home's switch is on in the center too. The center sends a job
+`text_turn` with a one-time `origin` (never the words); the add-on opens a `voice-turn` with it (no local assistant, no room, no speaker),
+checks every call as for voice and answers the job with the outcome only (the reply to the member never comes to the home). With `on`,
+opening a gate, a garage or a door, unlocking and a relay, scene or script named for them are never done by message; with `direct`, they
+are, only when the center marks the call `direct` (a member IQ allowed) and the option is `direct`. Each text turn runs in its own thread
+(at most 2), the heartbeat reports the option, and the **Status** page shows it. With the option off nothing changed.

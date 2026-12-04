@@ -227,6 +227,18 @@ class MainTests(EdgeCase):
         self.assertIn('Voz pelo centro (voice_brain ligada)', page)
         self.assertIn('<dt>Sem resposta do centro</dt><dd>1</dd>', page)
 
+    def test_whatsapp_brain_alone_never_opens_the_door_and_says_so(self):
+        """0.4.0 (lote WC1b): whatsapp_brain `on` gives the platform loop a brain for the text turns but never opens the voice door; the
+        start log and the tab say it."""
+        self.options(whatsapp_brain='on')
+        port = free_port()
+        self.start(port)
+        self.assertNoDoor(port)
+        logged = '\n'.join(self.records.lines)
+        self.assertIn('Opções do roteador de voz: whatsapp_brain.', logged)
+        self.assertIn('WhatsApp da família (whatsapp_brain) ligado', logged)
+        self.assertIn('nunca abre portão, garagem nem fechadura', logged)
+
     def test_a_port_that_is_taken_does_not_stop_the_add_on(self):
         self.options(voice_agent='conversation.iq_assistant')
         with mock.patch.object(main_module.voice_http, 'start', side_effect=OSError('address in use')):  # (Windows lets a port be shared)

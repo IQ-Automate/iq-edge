@@ -608,6 +608,90 @@ class DoorTests(BrainCase):
         self.assertEqual(self.starts()[0]['speaker'], 'Pessoa Teste')
 
 
+class TextTurnTests(BrainCase):
+    """0.4.0 (lote WC1b): a text turn (the family's WhatsApp, a `text_turn` job). Off or empty = refused and nothing runs; on = a voice-turn
+    opened with the origin only (no words, no room, no speaker, no local assistant), calls checked as in voice; a sensitive call only marked
+    `direct` with the option `direct`, never by a confirmation; the job's answer is the outcome only."""
+
+    ORIGIN = 'a' * 32
+
+    def setUp(self):
+        super().setUp()
+        os.environ.pop('IQ_WHATSAPP_BRAIN', None)
+        self.addCleanup(os.environ.pop, 'IQ_WHATSAPP_BRAIN', None)
+        self.brain = self.router.brain
+
+    def turn(self, *answers, mode='on'):
+        if mode is None:
+            os.environ.pop('IQ_WHATSAPP_BRAIN', None)
+        else:
+            os.environ['IQ_WHATSAPP_BRAIN'] = mode
+        self.center.turn_answers += list(answers)
+        return self.brain.text_turn({'origin': self.ORIGIN})
+
+    def test_off_or_empty_refuses_and_nothing_runs(self):
+        for mode in (None, '', 'off', 'yes'):
+            self.assertEqual(self.turn(mode=mode), {'ok': False, 'error': 'refused', 'detail': 'whatsapp_brain off'}, mode)
+        self.assertEqual((self.center.turned, self.services(), self.ha.requests_to('/core/api/conversation')), ([], [], []))
+        os.environ['IQ_WHATSAPP_BRAIN'] = 'on'
+        for request in ({}, {'origin': 'xyz'}, {'origin': 'A' * 32}, None):
+            self.assertEqual(self.brain.text_turn(request), {'ok': False, 'error': 'invalid', 'detail': 'origin'})
+        self.assertEqual(self.center.turned, [])
+
+    def test_the_turn_opens_with_the_origin_only_and_runs_the_calls(self):
+        answer = self.turn(calls(act('light.turn_on', 'light.sala'), {'tool': 'run_scene', 'entity_id': 'scene.noite'}), done('Pronto.'))
+        self.assertEqual(answer, {'ok': True, 'status': 200, 'data': {'outcome': 'ok'}})  # never the reply
+        sent = self.center.turned[0]
+        self.assertEqual(sent['headers']['X-IQ-Edge-Contract'], '3')
+        self.assertEqual({k: v for k, v in sent['body'].items() if k != 'entities'},
+                         {'origin': self.ORIGIN, 'direct': False, 'time_zone': 'America/New_York', 'city': 'Cidade Teste'})
+        self.assertEqual({row['id'] for row in sent['body']['entities']}, set(EXPOSED))  # Home Assistant's expose list
+        self.assertEqual(self.services(), [('/api/services/light/turn_on', {'entity_id': ['light.sala']}),
+                                           ('/api/services/scene/turn_on', {'entity_id': ['scene.noite']})])
+        self.assertEqual(self.ha.requests_to('/core/api/conversation'), [])  # no local assistant
+        stats = self.brain.stats()
+        self.assertEqual((stats['text'], stats['text_last'], stats['turns'], stats['executed']), (1, 'ok', 0, 2))
+        logged = '\n'.join(self.records.lines)
+        self.assertIn('WhatsApp (whatsapp_brain): ok em', logged)
+        for secret in ('Luz da Sala', 'light.sala', 'Pronto.', self.ORIGIN):
+            self.assertNotIn(secret, logged)
+
+    def test_a_sensitive_call_only_direct_and_with_the_option_direct(self):
+        garage = act('cover.open_cover', 'cover.garagem')
+        self.turn(calls(dict(garage, direct=True), act('light.turn_on', 'light.sala')), done('x'), mode='on')  # `on`: never, even marked
+        self.assertEqual(self.continues()[-1]['results'][0], {'id': 'c1', 'ok': False, 'error': 'refused'})
+        self.assertEqual(self.services(), [('/api/services/light/turn_on', {'entity_id': ['light.sala']})])
+        for call in (garage, dict(garage, confirmed=True), dict(garage, direct=1), dict(act('lock.unlock', 'lock.social'), direct=False)):
+            self.turn(calls(call), done('x'), mode='direct')  # `direct`, but not marked direct (a confirmation is no way in)
+            self.assertEqual(self.continues()[-1]['results'][0], {'id': 'c1', 'ok': False, 'error': 'refused'}, call)
+        self.assertEqual(len(self.services()), 1)
+        self.turn(calls(dict(garage, direct=True), dict(act('lock.unlock', 'lock.social'), direct=True)), done('Abri.'), mode='direct')
+        self.assertEqual(self.starts_text()[-1]['direct'], True)
+        self.assertEqual(self.services()[1:], [('/api/services/cover/open_cover', {'entity_id': ['cover.garagem']}),
+                                               ('/api/services/lock/unlock', {'entity_id': ['lock.social']})])
+        self.assertEqual(self.brain.stats()['refusals'], {'not_direct': 4, 'bad_call': 1})
+        # A voice turn never takes `direct`: a key the voice contract does not have.
+        os.environ['IQ_VOICE_BRAIN'] = 'on'
+        self.center.turn_answers += [calls(dict(garage, direct=True)), done('x')]
+        self.say()
+        self.assertEqual(self.continues()[-1]['results'][0], {'id': 'c1', 'ok': False, 'error': 'refused'})
+        self.assertEqual(self.brain.stats()['refusals']['bad_call'], 2)
+
+    def test_errors_are_codes_and_the_option_off_mid_turn_runs_nothing(self):
+        answer = self.turn((500, {'error': 'server'}, {}))
+        self.assertEqual(answer, {'ok': False, 'error': 'error', 'detail': 'http_500'})
+        self.assertEqual((self.brain.stats()['text_failed'], self.brain.stats()['text_last']), (1, 'error:http_500'))
+
+        def off_then_calls(body):  # the option is switched off while the turn runs (a restart would also stop it)
+            os.environ['IQ_WHATSAPP_BRAIN'] = 'off'
+            return calls(act('light.turn_on', 'light.sala'))
+        self.turn(off_then_calls, done('x'))
+        self.assertEqual((self.services(), self.continues()[-1]['results'][0]['error']), ([], 'refused'))
+
+    def starts_text(self):
+        return [t['body'] for t in self.center.turned if 'origin' in t['body']]
+
+
 class CenterTurnTests(BrainCase):
     def test_contract_3_only_on_voice_turn_and_the_body_limit(self):
         self.edge.heartbeat()  # the other routes keep contract 2 (the fake refuses anything else)
