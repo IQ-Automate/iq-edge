@@ -6,6 +6,8 @@ automatic speech's time and days; "Testar" shows the text, "Salvar" keeps it her
 "Assistente" (0.2.5: with the voice router off it says so and which options turn it on; with it running, the address, user and
 password to type in the integration "webhook-conversation", the mode, the kind of agent chosen (the entity, or only "agent by address":
 never the address) and the counters since the start; never a word of a request).
+Since 0.4.1 the "Estado" page also has "WhatsApp age em" (lote WC2): the family member whose name is the signed-in Home Assistant user's
+and who has several places picks where his WhatsApp messages act (read from the center each time the page opens; never another member).
 
 Only the Supervisor's ingress proxy (172.30.32.2) may connect (any other address gets 403): Home Assistant already signed the person
 in and tells who it is (X-Remote-User-*; trusted only because of that). Plain HTML, relative links under X-Ingress-Path, forms POST
@@ -18,6 +20,7 @@ import logging
 import re
 import secrets
 import threading
+import unicodedata
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
@@ -117,6 +120,26 @@ def _ago(iso, pt):
         return f'há {minutes} min' if pt else f'{minutes} min ago'
     hours = minutes // 60
     return (f'há {hours} h' if pt else f'{hours} h ago') if hours < 48 else (f'há {hours // 24} dias' if pt else f'{hours // 24} days ago')
+
+
+def _plain(text):
+    """Lower case, no accents, single spaces: the way a Home Assistant user's name and a member's name are compared."""
+    text = unicodedata.normalize('NFKD', str(text or ''))
+    return ' '.join(''.join(c for c in text if not unicodedata.combining(c)).lower().split())
+
+
+def match_member(members, user_name):
+    """0.4.1 (lote WC2): the ONE member whose name is the signed-in user's: the whole names equal or, failing that, the first words equal
+    (lower case, no accents). Two members that fit the same way, or none, give None: the tab never guesses and never offers another
+    person's choice."""
+    wanted = _plain(user_name)
+    if not wanted:
+        return None
+    for same in (lambda name: name == wanted, lambda name: name.split(' ')[0] == wanted.split(' ')[0]):
+        found = [m for m in members if _plain(m['name']) and same(_plain(m['name']))]
+        if found:
+            return found[0] if len(found) == 1 else None
+    return None
 
 
 def parse_form(form, current):
@@ -264,6 +287,8 @@ def make_handler(app):
                 return self.pair(form)
             if path == '/desparear':
                 return self.unpair(form)
+            if path == '/whatsapp-lugar':
+                return self.family_post(form)
             if path == '/bom-dia':
                 return self.briefing_post(form)
             if app.voice is not None and path == '/assistente/senha':
@@ -297,7 +322,7 @@ def make_handler(app):
                         + f'<dt>{self.t("Versão", "Version")}</dt><dd>{_e(info["version"])} · {_e(info["arch"])}</dd></dl>'
                         + f'<div class="actions"><a class="button" href="{_e(self.base())}/bom-dia">{self.t("Bom dia →", "Good morning →")}</a>'
                         + f'<a class="button" href="{_e(self.base())}/desparear">{self.t("Desparear", "Unpair")}</a></div></section>')
-                return self.page(self.t('Estado', 'Status'), 'estado', box + body)
+                return self.page(self.t('Estado', 'Status'), 'estado', box + body + self.family_section())
             reason = {'code': self.t('A plataforma recusou o código (errado, vencido ou já usado). Gere outro na plataforma.',
                                      'The platform refused the code (wrong, expired or used). Generate another one on the platform.'),
                       'revoked': self.t('A plataforma desconectou esta casa. Gere um código novo para parear de novo.',
@@ -356,6 +381,54 @@ def make_handler(app):
                 if numbers['text_last']:
                     text += self.t(f' · último: {numbers["text_last"]}', f' · last: {numbers["text_last"]}')
             return f'<dt>{self.t("WhatsApp da família", "Family WhatsApp")}</dt><dd>{_e(text)}</dd>'
+
+        # ---- WhatsApp age em (0.4.1, lote WC2) ----
+        def family_section(self):
+            """The block "WhatsApp age em": the places of the family member whose name is the signed-in user's, read from the center now,
+            as radio buttons with the current one checked and one button to save. In every other case one plain line and no form: the
+            option whatsapp_brain is off, no name, the center did not answer (or is older), no member of this name with several places. It
+            never lists another member."""
+            title = f'<h2>{self.t("WhatsApp age em", "WhatsApp acts in")}</h2>'
+            plain = lambda pt, en: f'<section>{title}<p class="muted">{_e(self.t(pt, en))}</p></section>'  # noqa: E731
+            if settings.whatsapp_brain() == 'off':
+                return plain('Desligado: a opção whatsapp_brain deste add-on está desligada.', 'Off: the option whatsapp_brain of this add-on is off.')
+            no_choice = plain('Sem escolha para você: seu nome no Home Assistant não é o de um membro da família com mais de um lugar.',
+                         'No choice for you: your Home Assistant name is not that of a family member with more than one place.')
+            if not self.user()['name']:
+                return no_choice
+            members = app.center.family_places()
+            if members is None:
+                return plain('Não consegui ler os lugares agora. Tente de novo mais tarde.', 'Could not read the places now. Try again later.')
+            member = match_member(members, self.user()['name'])
+            if member is None or len(member['places']) < 2:
+                return no_choice
+            radios = ''.join(f'<label class="check"><input type="radio" name="place" value="{_e(p["id"])}"{" checked" if p["id"] == member["current"] else ""}> {_e(p["name"])}</label>'
+                             for p in member['places'])
+            now = next(p['name'] for p in member['places'] if p['id'] == member['current'])
+            return (f'<section>{title}<p class="muted">{self.t("Escolha a casa em que seus pedidos por WhatsApp agem.", "Choose the home where your WhatsApp requests act.")}</p>'
+                    f'<form method="post" action="{_e(self.base())}/whatsapp-lugar">{self.token_field()}'
+                    f'<input type="hidden" name="member" value="{_e(member["id"])}"><div role="radiogroup" aria-label="{_e(self.t("WhatsApp age em", "WhatsApp acts in"))}">{radios}</div>'
+                    f'<div class="actions"><button class="primary" type="submit">{self.t("Salvar", "Save")}</button></div></form>'
+                    f'<p class="muted">{_e(self.t(f"Agora: {now}.", f"Now: {now}."))}</p></section>')
+
+        def family_post(self, form):
+            """The form's Save. The member and the place are checked again against what the center says NOW (the form is never trusted):
+            the member must still be the signed-in user's, the place one of his; then the center decides. The page that follows reads the
+            center again, so what it shows is what is in force, whatever happened here."""
+            first = lambda name: (form.get(name) or [''])[0]  # noqa: E731
+            member = None
+            if settings.whatsapp_brain() != 'off' and self.user()['name']:
+                members = app.center.family_places()
+                member = match_member(members, self.user()['name']) if members else None
+            if member is None or len(member['places']) < 2 or first('member') != member['id'] or first('place') not in [p['id'] for p in member['places']]:
+                return self.status_page(self.t('Não foi possível trocar: a lista mudou ou não está disponível. Confira abaixo o lugar atual.',
+                                               'Could not change it: the list changed or is not available. See the current place below.'), 'warn')
+            code, place = app.center.family_set(member['id'], first('place'))
+            if code:
+                reason = {'member': ('A lista mudou.', 'The list changed.'), 'place': ('Esse lugar não está mais na sua lista.', 'That place is no longer on your list.')}
+                return self.status_page(self.t(*reason.get(code, ('Não consegui trocar agora.', 'Could not change it now.')))
+                                        + self.t(' Confira abaixo o lugar atual.', ' See the current place below.'), 'warn')
+            return self.status_page(self.t(f'Pronto: o WhatsApp agora age em {place["name"]}.', f'Done: WhatsApp now acts in {place["name"]}.'), 'ok')
 
         def pair(self, form):
             ok, reason = app.center.pair((form.get('code') or [''])[0])

@@ -186,6 +186,10 @@ class FakeCenter(_Server):
         # raw bytes, extra headers), or a function of the body returning that); none left = `done` with outcome `off` (the switch of the
         # home is off by default in the real center); `turn_delay` seconds before answering; every call kept with its headers
         self.turn_answers, self.turned, self.turn_delay = [], [], 0
+        # family-places and family-place-set (0.4.1, lote WC2): `family` = the members as the center answers them ([{id, name, places:
+        # [{id, name}], current}]; None = an older center, which answers 404 `route`); every body of the set kept in `family_sets`; a
+        # (status, JSON) in `family_read_fail` or `family_set_fail` is answered instead; `family_delay` seconds before answering
+        self.family, self.family_sets, self.family_read_fail, self.family_set_fail, self.family_delay = None, [], None, None, 0
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -310,6 +314,25 @@ class FakeCenter(_Server):
                     except OSError:
                         pass
                     return None
+                if method == 'POST' and path in ('family-places', 'family-place-set') and fake.family is not None:
+                    if fake.family_delay:
+                        time.sleep(fake.family_delay)
+                    try:  # a slow answer: the add-on may have given up and closed the connection already
+                        if path == 'family-places':
+                            return self.answer(*(fake.family_read_fail or (200, {'members': fake.family})))
+                        fake.family_sets.append(data)
+                        if fake.family_set_fail:
+                            return self.answer(*fake.family_set_fail)
+                        member = next((m for m in fake.family if m['id'] == data.get('member_id')), None)
+                        if member is None:
+                            return self.answer(422, {'error': 'member', 'message': 'No such member'})
+                        place = next((p for p in member['places'] if p['id'] == data.get('place')), None)
+                        if place is None:
+                            return self.answer(422, {'error': 'place', 'message': 'Not on his list'})
+                        member['current'] = place['id']
+                        return self.answer(200, {'ok': True, 'current': place})
+                    except OSError:
+                        return None
                 return self.answer(404, {'error': 'route'})
 
             def do_GET(self):

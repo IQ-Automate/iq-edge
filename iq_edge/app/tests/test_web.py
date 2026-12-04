@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import urlencode
 
-from iq_edge import briefing, prefs, ready, settings, voice, voice_http, web
+from iq_edge import briefing, center, prefs, ready, settings, voice, voice_http, web
 from iq_edge.center import Center
 from tests.fakes import EdgeCase
 
@@ -131,6 +131,180 @@ class StatusTests(WebCase):
         os.environ['IQ_WHATSAPP_BRAIN'] = 'direct'
         html = self.call('GET', '/', headers={'Accept-Language': 'en'})[1]
         self.assertIn('<dt>Family WhatsApp</dt><dd>direct: gate, garage and lock too, only for members IQ allowed · 3 request(s) since the start', html)
+
+
+class FamilyPlaceTests(WebCase):
+    """0.4.1 (lote WC2): the block "WhatsApp age em" of the Estado page. Only the member whose name is the signed-in user's, only with
+    whatsapp_brain on or direct, read from the center every time, saved with the anti-CSRF token and checked again against the center's
+    answer; every other case is one plain line and no form; a failure never counts as saved; another member is never listed."""
+    ANA = {'id': 'm-ana', 'name': 'Ana Teste', 'current': 'h-1', 'places': [{'id': 'h-1', 'name': 'Casa <Azul>'}, {'id': 'h-2', 'name': 'Casa da Praia'}]}
+    BRUNO = {'id': 'm-bruno', 'name': 'Bruno Exemplo', 'current': 'h-2', 'places': [{'id': 'h-2', 'name': 'Casa da Praia'}, {'id': 'h-3', 'name': 'Sítio'}]}
+
+    def setUp(self):
+        super().setUp()
+        env = mock.patch.dict(os.environ, {'IQ_WHATSAPP_BRAIN': 'on'})
+        env.start()
+        self.addCleanup(env.stop)
+        self.edge.pair('123456')
+        self.center.family = [dict(self.ANA), dict(self.BRUNO)]
+        self.me = self.as_user('Ana Teste', 'u-ana')
+
+    @staticmethod
+    def as_user(name, identifier):
+        """The headers Home Assistant's ingress sends (UTF-8 bytes read as latin-1, as http.server hands them over)."""
+        return {'X-Remote-User-Id': identifier, 'X-Remote-User-Name': 'login', 'X-Remote-User-Display-Name': name.encode('utf-8').decode('latin-1')}
+
+    def page(self, headers=None, language=None):
+        sent = dict(headers or self.me, **({'Accept-Language': language} if language else {}))
+        return self.call('GET', '/', headers=sent)[1]
+
+    def reads(self):
+        return [m for m, p, _ in self.center.log if p == 'family-places']
+
+    def post(self, form, headers=None):
+        headers = headers or self.me
+        token = self.token(self.call('GET', '/desparear', headers=headers)[1])  # the token is the user's own; a page of theirs always has it
+        return self.call('POST', '/whatsapp-lugar', dict(form, csrf=token), headers)[1]
+
+    def test_the_member_of_this_name_picks_the_place_and_nobody_else_is_listed(self):
+        html = self.page()
+        self.assertIn('<h2>WhatsApp age em</h2>', html)
+        self.assertIn(f'<form method="post" action="{INGRESS}/whatsapp-lugar">', html)
+        self.assertRegex(html, r'name="csrf" value="[0-9a-f]{40}"')
+        self.assertIn('<input type="hidden" name="member" value="m-ana">', html)
+        self.assertIn('<input type="radio" name="place" value="h-1" checked> Casa &lt;Azul&gt;</label>', html)
+        self.assertIn('<input type="radio" name="place" value="h-2"> Casa da Praia</label>', html)
+        self.assertIn('Agora: Casa &lt;Azul&gt;.', html)
+        self.assertIn('>Salvar</button>', html)
+        for other in ('Bruno', 'm-bruno', 'Sítio', 'h-3'):
+            self.assertNotIn(other, html)  # never another member
+        english = self.page(language='en')
+        self.assertIn('<h2>WhatsApp acts in</h2>', english)
+        self.assertIn('Now: Casa &lt;Azul&gt;.', english)
+        self.assertIn('>Save</button>', english)
+        os.environ['IQ_WHATSAPP_BRAIN'] = 'direct'
+        self.assertIn('name="place" value="h-2"', self.page())
+
+    def test_the_names_match_without_case_or_accents_by_first_word_and_never_by_guess(self):
+        plain = lambda who: self.page(self.as_user(who, 'u-1'))  # noqa: E731
+        for who in ('ANA TESTE', 'ána têste', 'Ana', ' ana   teste '):
+            self.assertIn('name="place" value="h-2"', plain(who), who)  # equal, or the same first word
+        for who in ('Anabela', 'Bia', 'Teste', ''):
+            html = plain(who)
+            self.assertIn('Sem escolha para você', html, who)
+            self.assertNotIn('<form method="post" action="' + INGRESS + '/whatsapp-lugar', html, who)
+            self.assertNotIn('Bruno', html)
+        members = [{'name': 'Ana Silva'}, {'name': 'Ana Costa'}, {'name': 'Bruno'}, {'name': 'Bruno Exemplo'}]
+        self.assertIsNone(web.match_member(members, 'Ana'))  # two Anas fit the same way: none, never a guess
+        self.assertEqual(web.match_member(members, 'Ana Costa'), members[1])  # the whole name beats the first word
+        self.assertEqual(web.match_member(members, 'bruno')['name'], 'Bruno')  # an equal name beats a shared first word
+        self.assertIsNone(web.match_member(members, 'Bruno Outro'))  # the same first word as two members: none
+        self.assertEqual(web.match_member(members[:3], 'Bruno Outro')['name'], 'Bruno')  # as one member only: that one
+        self.assertIsNone(web.match_member(members, 'Carla'))
+        self.assertIsNone(web.match_member([], 'Ana'))
+        self.assertIsNone(web.match_member([{'name': ''}], ''))
+        self.assertIsNone(web.match_member([{'name': 'Ana'}, {'name': 'ana'}], 'Ana'))  # two equal names
+
+    def test_a_single_place_the_option_off_or_no_name_is_one_plain_line_and_no_form(self):
+        form = f'action="{INGRESS}/whatsapp-lugar"'
+        self.center.family = [dict(self.ANA, places=[self.ANA['places'][0]], current='h-1')]  # a member with one place is never offered a choice
+        html = self.page()
+        self.assertIn('Sem escolha para você', html)
+        self.assertNotIn(form, html)
+        self.center.family = [dict(self.ANA)]
+        os.environ.pop('IQ_WHATSAPP_BRAIN')
+        before = len(self.reads())
+        html = self.page()
+        self.assertIn('Desligado: a opção whatsapp_brain deste add-on está desligada.', html)
+        self.assertNotIn(form, html)
+        self.assertEqual(len(self.reads()), before)  # off: the center is not even asked
+        os.environ['IQ_WHATSAPP_BRAIN'] = 'on'
+        self.assertIn('Sem escolha para você', self.page({'X-Remote-User-Id': '', 'X-Remote-User-Name': '', 'X-Remote-User-Display-Name': ''}))
+        self.assertEqual(len(self.reads()), before)  # no name: not asked either
+        self.assertIn('Off: the option whatsapp_brain of this add-on is off.', (os.environ.pop('IQ_WHATSAPP_BRAIN'), self.page(language='en'))[1])
+        self.edge.forget('unpaired')
+        self.assertNotIn('WhatsApp age em', self.page())  # not paired: no block at all
+
+    def test_the_page_reads_the_center_each_time_so_a_change_by_message_shows(self):
+        self.assertIn('value="h-1" checked', self.page())
+        self.center.family[0]['current'] = 'h-2'  # changed by a WhatsApp message, in the center
+        html = self.page()
+        self.assertIn('value="h-2" checked', html)
+        self.assertNotIn('value="h-1" checked', html)
+        self.assertIn('Agora: Casa da Praia.', html)
+        self.assertEqual(len(self.reads()), 2)  # one read for each time the page opened
+
+    def test_saving_sets_the_place_in_the_center_and_shows_the_place_in_force(self):
+        html = self.post({'member': 'm-ana', 'place': 'h-2'})
+        self.assertEqual(self.center.family_sets, [{'member_id': 'm-ana', 'place': 'h-2'}])
+        self.assertIn('Pronto: o WhatsApp agora age em Casa da Praia.', html)
+        self.assertIn('value="h-2" checked', html)  # read again from the center
+        self.assertIn('Agora: Casa da Praia.', html)
+        self.assertEqual(self.center.log[-1][1], 'family-places')  # the last thing the page did was to read the center
+        self.assertEqual(self.center.family[1]['current'], 'h-2')  # Bruno's place did not move
+        html = self.post({'member': 'm-ana', 'place': 'h-1'})
+        self.assertIn('Pronto: o WhatsApp agora age em Casa &lt;Azul&gt;.', html)  # escaped
+        self.assertEqual([s['place'] for s in self.center.family_sets], ['h-2', 'h-1'])
+
+    def test_a_form_that_is_not_the_signed_in_users_is_refused_before_the_center_is_asked_to_change_anything(self):
+        refused = 'Não foi possível trocar'
+        for form in ({'member': 'm-bruno', 'place': 'h-2'},  # another member's id
+                     {'member': 'm-ana', 'place': 'h-3'},  # a place that is not on his list (it is Bruno's)
+                     {'member': 'm-ana', 'place': 'nowhere'}, {'member': 'm-ana'}, {'place': 'h-2'}, {}):
+            self.assertIn(refused, self.post(form), form)
+        self.assertEqual(self.center.family_sets, [])
+        stranger = self.as_user('Carla Outra', 'u-carla')  # does not match any member: even Ana's real ids do nothing
+        self.assertIn(refused, self.post({'member': 'm-ana', 'place': 'h-2'}, stranger))
+        os.environ['IQ_WHATSAPP_BRAIN'] = 'off'
+        self.assertIn(refused, self.post({'member': 'm-ana', 'place': 'h-2'}, dict(self.me)))
+        self.assertEqual(self.center.family_sets, [])
+        os.environ['IQ_WHATSAPP_BRAIN'] = 'on'
+        token = self.token(self.page())
+        self.assertEqual(self.call('POST', '/whatsapp-lugar', {'member': 'm-ana', 'place': 'h-2'}, self.me)[0], 403)  # no token
+        self.assertEqual(self.call('POST', '/whatsapp-lugar', {'member': 'm-ana', 'place': 'h-2', 'csrf': token}, stranger)[0], 403)  # another user's token
+        self.assertEqual(self.center.family_sets, [])
+        self.assertEqual(self.center.family[0]['current'], 'h-1')
+
+    def test_a_failure_is_one_plain_line_and_nothing_is_assumed_saved(self):
+        self.center.family_set_fail = (422, {'error': 'place', 'message': 'x'})
+        html = self.post({'member': 'm-ana', 'place': 'h-2'})
+        self.assertIn('Esse lugar não está mais na sua lista. Confira abaixo o lugar atual.', html)
+        self.assertNotIn('Pronto:', html)
+        self.assertIn('value="h-1" checked', html)  # what the center has
+        for failure in ((500, {'error': 'server'}), (404, {'error': 'route'}), (200, {'ok': False})):
+            self.center.family_set_fail = failure
+            html = self.post({'member': 'm-ana', 'place': 'h-2'})
+            self.assertIn('Não consegui trocar agora. Confira abaixo o lugar atual.', html, failure)
+            self.assertNotIn('Pronto:', html)
+        self.assertEqual(self.center.family[0]['current'], 'h-1')
+        # The center cannot be read (or is older and has no such route): one line, no form, no other member.
+        read_error = 'Não consegui ler os lugares agora. Tente de novo mais tarde.'
+        for failure in ((500, {'error': 'server'}), (401, {'error': 'unauthorized'}), (200, {'members': 'x'}), (200, {})):
+            self.center.family_read_fail = failure
+            html = self.page()
+            self.assertIn(read_error, html, failure)
+            self.assertNotIn('/whatsapp-lugar"', html)
+            self.assertNotIn('Bruno', html)
+        self.assertTrue(self.edge.paired())  # a 401 here does not make the add-on forget its credential: the loop decides that
+        self.center.family_read_fail = None
+        self.center.family = None  # an older center answers 404 `route`
+        self.assertIn(read_error, self.page())
+        self.assertIn('Casa: Casa &lt;Teste&gt;', self.page())  # and the rest of the page is as it was
+        self.center.family = [dict(self.ANA)]
+        with mock.patch.dict(os.environ, {'IQ_CENTER_URL': 'http://127.0.0.1:9'}):  # no center at all
+            self.assertIn(read_error, self.page())
+            self.assertIn('Não foi possível trocar', self.post({'member': 'm-ana', 'place': 'h-2'}))  # it cannot even read the list: nothing is sent
+        self.center.family = [dict(self.ANA, current='nowhere')]  # an answer that makes no sense is not used
+        self.assertIn(read_error, self.page())
+
+    def test_a_slow_center_does_not_hold_the_page_for_long(self):
+        self.center.family_delay = 1.5
+        with mock.patch.object(center, 'FAMILY_TIMEOUT', (0.5, 0.4)):
+            started = time.monotonic()
+            html = self.page()
+        self.assertLess(time.monotonic() - started, 1.4)
+        self.assertIn('Não consegui ler os lugares agora.', html)
+        self.assertNotIn('/whatsapp-lugar"', html)
 
 
 class BriefingTests(WebCase):

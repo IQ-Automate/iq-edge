@@ -93,7 +93,7 @@ class PackageTests(unittest.TestCase):
         changelog = (ADDON / 'CHANGELOG.md').read_text(encoding='utf-8')
         entry = changelog[changelog.index('## 0.2.5'):changelog.index('## 0.2.4')]
         self.assertEqual(changelog.count('## 0.2.5'), 1)
-        self.assertEqual(re.findall(r'^## (\d+\.\d+\.\d+)$', changelog, re.M)[:4], ['0.4.0', '0.3.0', '0.2.7', '0.2.6'])  # 0.2.7 (the chat agent), 0.3.0 (the brain) and 0.4.0 (the family's WhatsApp) on top
+        self.assertEqual(re.findall(r'^## (\d+\.\d+\.\d+)$', changelog, re.M)[:4], ['0.4.1', '0.4.0', '0.3.0', '0.2.7'])  # 0.2.7 (the chat agent), 0.3.0 (the brain), 0.4.0 (the family's WhatsApp) and 0.4.1 (its place) on top
         for option in ('voice_agent', 'voice_route', *env):
             self.assertIn(f'`{option}`', docs, option)
             self.assertIn(f'`{option}`', entry, option)
@@ -107,8 +107,8 @@ class PackageTests(unittest.TestCase):
         """0.2.7: voice_chat_agent is optional (out of `options`), takes exactly what voice_agent takes, is read from IQ_VOICE_CHAT_AGENT,
         has a name and a description in both languages that say it must not control the house, and is in the docs and the changelog."""
         config = yaml.safe_load((ADDON / 'config.yaml').read_text(encoding='utf-8'))
-        self.assertEqual(config['version'], '0.4.0')  # (0.2.7 when this option came; 0.3.0 since the brain, lote V1b; 0.4.0 since WC1b)
-        self.assertEqual(iq_edge.__version__, '0.4.0')
+        self.assertEqual(config['version'], '0.4.1')  # (0.2.7 when this option came; 0.3.0 since the brain, lote V1b; 0.4.0 since WC1b; 0.4.1 since WC2)
+        self.assertEqual(iq_edge.__version__, '0.4.1')
         self.assertEqual(config['schema']['voice_chat_agent'], config['schema']['voice_agent'])  # the same shape: conversation.<name>?
         self.assertNotIn('voice_chat_agent', config['options'])
         self.assertEqual(settings.VOICE_OPTIONS['voice_chat_agent'], 'IQ_VOICE_CHAT_AGENT')
@@ -132,7 +132,7 @@ class PackageTests(unittest.TestCase):
         IQ_VOICE_CITY, have both translations (the brain's says plainly that it can act in the home and needs the center's switch), and
         the docs, the changelog and the README say the promise changed only with the option on."""
         config = yaml.safe_load((ADDON / 'config.yaml').read_text(encoding='utf-8'))
-        self.assertEqual((config['version'], iq_edge.__version__), ('0.4.0', '0.4.0'))
+        self.assertEqual((config['version'], iq_edge.__version__), ('0.4.1', '0.4.1'))
         self.assertEqual(config['schema']['voice_brain'], 'list(' + '|'.join(settings.BRAIN_MODES) + ')?')
         self.assertEqual(settings.BRAIN_MODES, ('off', 'on'))
         self.assertEqual(config['schema']['voice_city'], 'str(0,80)?')
@@ -187,6 +187,23 @@ class PackageTests(unittest.TestCase):
                 else:
                     os.environ['IQ_WHATSAPP_BRAIN'] = value
                 self.assertEqual(settings.whatsapp_brain(), mode, value)
+
+    def test_the_whatsapp_place_block_is_documented(self):
+        """0.4.1 (lote WC2): no new option; the changelog, the docs and the README say the Estado page picks where the messages act, only for
+        the member whose name is the signed-in user's, never another member, and that the center's answer for a failed save is a plain line."""
+        config = yaml.safe_load((ADDON / 'config.yaml').read_text(encoding='utf-8'))
+        self.assertNotIn('family', ' '.join(config['schema']))  # the block has no option of its own: whatsapp_brain decides
+        docs = ' '.join((ADDON / 'DOCS.md').read_text(encoding='utf-8').split())
+        changelog = (ADDON / 'CHANGELOG.md').read_text(encoding='utf-8')
+        entry = ' '.join(changelog[changelog.index('## 0.4.1'):changelog.index('## 0.4.0')].split())
+        for text in (docs, entry):
+            self.assertIn('WhatsApp age em', text)
+            self.assertIn('family-places', text)
+            self.assertIn('Nunca lista outros membros', text)
+        self.assertIn('nada é dado como salvo', entry)
+        self.assertIn('**Sem opção nova**', entry)
+        self.assertIn('### Em que casa a mensagem age (**WhatsApp age em**, 0.4.1)', (ADDON / 'DOCS.md').read_text(encoding='utf-8'))
+        self.assertIn('WhatsApp age em', (REPO / 'README.md').read_text(encoding='utf-8'))
 
     def test_dockerfile_and_repository(self):
         dockerfile = (ADDON / 'Dockerfile').read_text(encoding='utf-8')

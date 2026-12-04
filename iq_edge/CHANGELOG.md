@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.1
+
+- **"WhatsApp age em", na aba Estado.** Um membro da família que tem **mais de um lugar** (mais de uma casa) escolhe aqui em que casa os
+  pedidos dele por WhatsApp agem. O bloco só tem formulário com a opção `whatsapp_brain` em `on` ou `direct`. Ele mostra **só o membro
+  cujo nome é o do usuário do Home Assistant** que abriu a aba: o nome de exibição e o nome do membro, sem diferença de maiúsculas nem de
+  acentos, iguais ou com a primeira palavra igual (se mais de um membro servir, nenhum). Sem par, com um lugar só ou com a opção
+  desligada, o bloco é **uma frase simples e não tem formulário**. Nunca lista outros membros.
+- Com par: os lugares dele em botões de escolha, o atual marcado, e um botão **Salvar**. O add-on lê os lugares no centro **toda vez** que a
+  página abre (uma troca feita por mensagem aparece aqui) e, depois de salvar, lê de novo e mostra o lugar que está valendo. Se o centro
+  não responder, recusar ou for mais antigo (sem as rotas novas), aparece uma frase de falha e nada é dado como salvo.
+- Duas chamadas novas ao centro, no contrato 2: `family-places` (lê os membros desta casa com mais de um lugar) e `family-place-set`
+  (troca o lugar de um deles). O centro só responde para a casa que chama; o telefone de ninguém vem. **Sem opção nova** e sem
+  mudança para quem usa a 0.4.0: o add-on continua a fazer o que fazia.
+
 ## 0.4.0
 
 - **WhatsApp da família, só com a opção nova `whatsapp_brain` ligada.** Com `whatsapp_brain` em `on` **e** com a chave da casa ligada no
