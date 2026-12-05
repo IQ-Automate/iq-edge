@@ -497,6 +497,23 @@ class UnitTests(unittest.TestCase):
         p = panel.Panel(mock.Mock(), ws=lambda message: [], call_ha=down, sleep=pauses.append)
         self.assertEqual(p._proposals([dict(P_ON)])[0]['automation'], {'id': 'iqp_abc123', 'entity_id': ''})
 
+    def test_change_passes_through_only_when_it_fits(self):
+        """0.5.1 (lote AU6): P.change is absent when the center did not send it (an older center), None stays None, {name, text} inside
+        the limits keeps only those two keys, and anything else becomes None."""
+        self.assertNotIn('change', panel.clean(dict(P_DRAFT)))
+        self.assertIsNone(panel.clean(dict(P_DRAFT, change=None))['change'])
+        fits = {'name': 'Luz da cozinha', 'text': 'Passa a esperar 5 minutos antes de apagar.'}
+        self.assertEqual(panel.clean(dict(P_DRAFT, change=dict(fits, extra='x')))['change'], fits)  # only name and text
+        edge = {'name': 'n' * panel.MAX_CHANGE_NAME, 'text': ''}
+        self.assertEqual(panel.clean(dict(P_DRAFT, change=edge))['change'], edge)  # the limits themselves fit
+        edge = {'name': 'n', 'text': 't' * panel.MAX_CHANGE_TEXT}
+        self.assertEqual(panel.clean(dict(P_DRAFT, change=edge))['change'], edge)
+        for wrong in ({'name': 'n' * (panel.MAX_CHANGE_NAME + 1), 'text': 'ok'}, {'name': '', 'text': 'ok'}, {'name': 7, 'text': 'ok'},
+                      {'name': 'Luz', 'text': 5}, {'name': 'Luz', 'text': None}, {'name': 'Luz'}, {'text': 'ok'},
+                      {'name': 'Luz', 'text': 't' * (panel.MAX_CHANGE_TEXT + 1)}, {}, 'Luz', ['Luz', 'ok'], 0, True):
+            self.assertIsNone(panel.clean(dict(P_DRAFT, change=wrong))['change'], wrong)
+        self.assertEqual(panel.clean(dict(P_ON, change=fits))['automation'], {'id': 'iqp_abc123', 'entity_id': ''})  # the rest is as before
+
 
 if __name__ == '__main__':
     unittest.main()

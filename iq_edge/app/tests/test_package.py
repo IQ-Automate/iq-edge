@@ -94,7 +94,7 @@ class PackageTests(unittest.TestCase):
         changelog = (ADDON / 'CHANGELOG.md').read_text(encoding='utf-8')
         entry = changelog[changelog.index('## 0.2.5'):changelog.index('## 0.2.4')]
         self.assertEqual(changelog.count('## 0.2.5'), 1)
-        self.assertEqual(re.findall(r'^## (\d+\.\d+\.\d+)$', changelog, re.M)[:5], ['0.5.0', '0.4.1', '0.4.0', '0.3.0', '0.2.7'])  # 0.2.7 (the chat agent), 0.3.0 (the brain), 0.4.0 (the family's WhatsApp), 0.4.1 (its place) and 0.5.0 (the dashboard's automations) on top
+        self.assertEqual(re.findall(r'^## (\d+\.\d+\.\d+)$', changelog, re.M)[:5], ['0.5.1', '0.5.0', '0.4.1', '0.4.0', '0.3.0'])  # 0.3.0 (the brain), 0.4.0 (the family's WhatsApp), 0.4.1 (its place), 0.5.0 (the dashboard's automations) and 0.5.1 (it changes an existing automation) on top
         for option in ('voice_agent', 'voice_route', *env):
             self.assertIn(f'`{option}`', docs, option)
             self.assertIn(f'`{option}`', entry, option)
@@ -108,8 +108,8 @@ class PackageTests(unittest.TestCase):
         """0.2.7: voice_chat_agent is optional (out of `options`), takes exactly what voice_agent takes, is read from IQ_VOICE_CHAT_AGENT,
         has a name and a description in both languages that say it must not control the house, and is in the docs and the changelog."""
         config = yaml.safe_load((ADDON / 'config.yaml').read_text(encoding='utf-8'))
-        self.assertEqual(config['version'], '0.5.0')  # (0.2.7 when this option came; 0.3.0 since the brain, lote V1b; 0.4.0 since WC1b; 0.4.1 since WC2; 0.5.0 since AU3)
-        self.assertEqual(iq_edge.__version__, '0.5.0')
+        self.assertEqual(config['version'], '0.5.1')  # (0.2.7 when this option came; 0.3.0 since the brain, lote V1b; 0.4.0 since WC1b; 0.4.1 since WC2; 0.5.0 since AU3; 0.5.1 since AU6)
+        self.assertEqual(iq_edge.__version__, '0.5.1')
         self.assertEqual(config['schema']['voice_chat_agent'], config['schema']['voice_agent'])  # the same shape: conversation.<name>?
         self.assertNotIn('voice_chat_agent', config['options'])
         self.assertEqual(settings.VOICE_OPTIONS['voice_chat_agent'], 'IQ_VOICE_CHAT_AGENT')
@@ -133,7 +133,7 @@ class PackageTests(unittest.TestCase):
         IQ_VOICE_CITY, have both translations (the brain's says plainly that it can act in the home and needs the center's switch), and
         the docs, the changelog and the README say the promise changed only with the option on."""
         config = yaml.safe_load((ADDON / 'config.yaml').read_text(encoding='utf-8'))
-        self.assertEqual((config['version'], iq_edge.__version__), ('0.5.0', '0.5.0'))
+        self.assertEqual((config['version'], iq_edge.__version__), ('0.5.1', '0.5.1'))
         self.assertEqual(config['schema']['voice_brain'], 'list(' + '|'.join(settings.BRAIN_MODES) + ')?')
         self.assertEqual(settings.BRAIN_MODES, ('off', 'on'))
         self.assertEqual(config['schema']['voice_city'], 'str(0,80)?')
@@ -211,7 +211,7 @@ class PackageTests(unittest.TestCase):
         translations (only administrators; nothing changes in the home before approval; the center's switch too), and the docs, the
         changelog and the README say the bridge, the admin check, the calls and that with the option off nothing changed."""
         config = yaml.safe_load((ADDON / 'config.yaml').read_text(encoding='utf-8'))
-        self.assertEqual((config['version'], iq_edge.__version__), ('0.5.0', '0.5.0'))
+        self.assertEqual((config['version'], iq_edge.__version__), ('0.5.1', '0.5.1'))
         self.assertEqual(config['schema']['automations_panel'], 'list(' + '|'.join(settings.PANEL_MODES) + ')?')
         self.assertEqual(settings.PANEL_MODES, ('off', 'on'))
         self.assertEqual(settings.PANEL_OPTIONS, {'automations_panel': 'IQ_AUTOMATIONS_PANEL'})

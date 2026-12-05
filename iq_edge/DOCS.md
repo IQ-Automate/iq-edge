@@ -816,6 +816,8 @@ the Supervisor's ingress proxy, only with the option on, only with the anti-CSRF
 Assistant user), and only for an admin: it asks Home Assistant itself (websocket `config/auth/list`: the owner or the administrators group,
 active, not a system user; kept 1 minute) and refuses when it cannot tell. Before a proposal is shown, the add-on runs Home Assistant's own
 `validate_config` on its triggers, conditions and actions (and the suggestion's) and sends the results to the center; it fills the
-automation's `entity_id` from the home's states. Each panel call runs in its own thread of the tab's server, so the job poll keeps running
+automation's `entity_id` from the home's states. Since 0.5.1 a proposal may carry `change` (`{name, text}`, or `null` for a new automation:
+the proposal changes an automation that already exists); it passes only with `name` (1 to 120 characters) and `text` (0 to 200), else `null`.
+Each panel call runs in its own thread of the tab's server, so the job poll keeps running
 the center's jobs while an approval waits. The words of a request stay only in memory during the call; the log gets codes only. With the
 option off nothing changed.
