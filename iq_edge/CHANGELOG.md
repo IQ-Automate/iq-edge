@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1
+
+- **A página Automações agora também muda uma automação que já existe.** Quando o pedido muda uma automação da casa (feita na tela de
+  automações, pela plataforma ou por este painel), a proposta traz o aviso `change` (`name`: o nome de antes; `text`: uma frase do que
+  muda). O add-on repassa o aviso ao cartão: só quando ele traz `name` (1 a 120 caracteres) e `text` (até 200); qualquer outra coisa vira
+  `null`. Um centro mais antigo, que não manda o aviso, continua igual. **Sem opção nova.**
+
 ## 0.5.0
 
 - **Automações pelo painel, só com a opção nova `automations_panel` ligada.** Com `automations_panel` em `on` **e** com a chave da casa

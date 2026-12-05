@@ -63,9 +63,10 @@ MIN_TEXT, MAX_TEXT, MAX_NAME = 3, 600, 60
 MAX_ITEMS = 50
 MAX_MESSAGE = 300
 MAX_ERROR = 200  # characters of Home Assistant's validation error sent to the center
+MAX_CHANGE_NAME, MAX_CHANGE_TEXT = 120, 200  # 0.5.1 (lote AU6): the limits of P.change's name (1 to) and text (0 to), as the card takes them
 ID = re.compile(r'[A-Za-z0-9_.:-]{1,100}')  # a draft or proposal id, as the card takes it
 ENTITY = re.compile(r'automation\.[a-z0-9_]+')
-P_KEYS = ('id', 'state', 'name', 'when', 'if', 'then', 'sensitive', 'suggestion', 'request', 'automation', 'created_at', 'can')
+P_KEYS = ('id', 'state', 'name', 'when', 'if', 'then', 'sensitive', 'suggestion', 'request', 'automation', 'created_at', 'can', 'change')
 ENTITY_WAITS = (0.5, 0.5)  # after approve or undo: Home Assistant creates the automation's entity a moment after the write
 SAY = {  # one plain sentence in Portuguese per refusal the card shows (the center's own sentence wins when it sends one)
     'option_off': 'A opção automations_panel do add-on IQ está desligada.',
@@ -115,11 +116,25 @@ def _json(body):
     return data if isinstance(data, dict) else None
 
 
+def _change(value):
+    """0.5.1 (lote AU6): P.change as the card takes it: {name, text} (the name 1 to MAX_CHANGE_NAME characters, the text 0 to MAX_CHANGE_TEXT),
+    or None (a proposal that creates a new automation, or anything that does not fit)."""
+    if not isinstance(value, dict):
+        return None
+    name, text = value.get('name'), value.get('text')
+    if not isinstance(name, str) or not 1 <= len(name) <= MAX_CHANGE_NAME or not isinstance(text, str) or len(text) > MAX_CHANGE_TEXT:
+        return None
+    return {'name': name, 'text': text}
+
+
 def clean(item):
-    """One proposal P as the card takes it: only the contract's keys; `automation` = {id, entity_id} or None. None when it has no id."""
+    """One proposal P as the card takes it: only the contract's keys; `automation` = {id, entity_id} or None; `change` ({name, text} or None)
+    only when the center sent it. None when it has no id."""
     if not isinstance(item, dict) or not isinstance(item.get('id'), str) or not ID.fullmatch(item['id']):
         return None
     out = {key: item[key] for key in P_KEYS if key in item}
+    if 'change' in out:
+        out['change'] = _change(out['change'])
     automation = item.get('automation')
     if isinstance(automation, dict) and isinstance(automation.get('id'), str) and automation['id']:
         entity = automation.get('entity_id')
